@@ -143,6 +143,28 @@ public sealed partial class InstalledMods
     public IReadOnlyList<InstalledMod> All => _mods;
 
     /// <summary>
+    /// These mods with the one named <paramref name="id"/> switched on, and what it needs, and the others off, the options as
+    /// they are: for a game beside the one played that shows what the mod does. They are kept nowhere, and what becomes of
+    /// them there changes nothing here.
+    /// </summary>
+    /// <param name="id">The mod's id.</param>
+    /// <exception cref="KeyNotFoundException">The mod is not installed.</exception>
+    public InstalledMods Alone(string id)
+    {
+        var on = new HashSet<string>(StringComparer.Ordinal);
+        var needed = new Queue<string>([Find(id).Id]);
+        while (needed.TryDequeue(out string? next))
+        {
+            if (on.Add(next) && Has(next))
+                (Find(next).Manifest.Requires ?? []).ForEach(needed.Enqueue);
+        }
+
+        var alone = new InstalledMods();
+        alone._mods.AddRange(_mods.Select(mod => mod with { On = on.Contains(mod.Id) }));
+        return alone;
+    }
+
+    /// <summary>
     /// The folders to lay over the assets, first first: of each mod switched on, in order, its options switched on, then
     /// its own files, but for the parts that change play while <paramref name="playHeld"/>, as play is held to the game's
     /// own.
@@ -155,7 +177,7 @@ public sealed partial class InstalledMods
 
     /// <summary>Whether <paramref name="mod"/> is switched on and nothing found wrong with it keeps it out.</summary>
     /// <param name="mod">One of the mods here.</param>
-    private bool IsPlayedWith(InstalledMod mod) => mod.On && mod.Unread is null && !_setAside.ContainsKey(mod.Id);
+    public bool IsPlayedWith(InstalledMod mod) => mod.On && mod.Unread is null && !_setAside.ContainsKey(mod.Id);
 
     /// <summary>
     /// The mods a recording made now is played again with, first first: the parts that change play of those switched on, and
@@ -535,7 +557,10 @@ public sealed partial class InstalledMods
         {
             string within = Path.Combine(folder, OptionsFolder, option.Id);
             return new InstalledOption(option.Id, option.Name, option.Description, choices.TryGetValue(option.Id, out bool chosen) ? chosen : option.On,
-                within, ChangesPlay(within, static _ => true));
+                within, ChangesPlay(within, static _ => true))
+            {
+                SettingsTab = manifest.Settings?.GetValueOrDefault(option.Id),
+            };
         })];
         return new InstalledMod(id, manifest, on, folder, ownFilesChangePlay, options);
 
@@ -602,6 +627,9 @@ public sealed partial class InstalledMods
             if (option.Name.Length == 0)
                 throw new InvalidDataException($"Its option \"{option.Id}\" has no name.");
         }
+
+        if (manifest.Settings?.Keys.FirstOrDefault(id => !optionIds.Contains(id)) is { } unknown)
+            throw new InvalidDataException($"Its settings name \"{unknown}\", which is not an option of it.");
 
         if ((manifest.Requires ?? []).FirstOrDefault(id => !ModId().IsMatch(id)) is { } needed)
             throw new InvalidDataException($"The mod it needs \"{needed}\" is not named by an id, lower-case letters, figures, '-' and '_', beginning with a letter or figure.");
@@ -731,4 +759,8 @@ public sealed record InstalledMod(string Id, Engine.Values.ModManifestData Manif
 /// <param name="On">Whether it is switched on.</param>
 /// <param name="Folder">Its folder of files, an absolute path.</param>
 /// <param name="ChangesPlay">Whether it holds a file that is not only look or sound, and so is not laid while play is held to the game's own.</param>
-public sealed record InstalledOption(string Id, string Name, string? Description, bool On, string Folder, bool ChangesPlay);
+public sealed record InstalledOption(string Id, string Name, string? Description, bool On, string Folder, bool ChangesPlay)
+{
+    /// <summary>The tab of the game's settings it asks to be shown on too; none where it is on the mod's page alone.</summary>
+    public string? SettingsTab { get; init; }
+}

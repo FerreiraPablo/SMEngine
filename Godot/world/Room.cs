@@ -460,6 +460,9 @@ public partial class Room : Node2D
         _preparing.Enqueue(PrepareBackdrops);
     }
 
+    /// <summary>Whether a step of the room's preparation (<see cref="BeginPreparing"/>) is left.</summary>
+    internal bool HasMoreToPrepare => _preparing.Count > 0;
+
     /// <summary>Takes the next step of the room's preparation (<see cref="BeginPreparing"/>), if one is left.</summary>
     public void PrepareNext()
     {

@@ -1,3 +1,4 @@
+using System.Threading;
 using System.Threading.Tasks;
 using Godot;
 using HttpClient = Godot.HttpClient;
@@ -41,8 +42,11 @@ public sealed class GitHub(string project, string userAgent, SceneTree frames)
     /// answers with.
     /// </summary>
     /// <param name="url">The address asked first.</param>
-    /// <exception cref="IOException">It could not be reached, answered other than OK, redirected in a circle, or its answer was cut off.</exception>
-    public Task<byte[]> Get(string url) => Get(url, static _ => { });
+    /// <param name="cancel">Cancelled to give it up; nothing is then answered.</param>
+    /// <exception cref="GitHubNotFoundException">Nothing is there.</exception>
+    /// <exception cref="GitHubUnreachableException">It could not be reached, or gave no answer.</exception>
+    /// <exception cref="GitHubException">It answered other than OK, redirected in a circle, or its answer was cut off.</exception>
+    public Task<byte[]> Get(string url, CancellationToken cancel = default) => Get(url, static _ => { }, cancel);
 
     /// <summary>
     /// The body of the answer to a GET of <paramref name="url"/>, as <see cref="Get(string)"/>, telling
@@ -50,8 +54,12 @@ public sealed class GitHub(string project, string userAgent, SceneTree frames)
     /// </summary>
     /// <param name="url">The address asked first.</param>
     /// <param name="received">Called with a part's length in bytes, not the length so far; a redirect's own body counts too.</param>
-    /// <exception cref="IOException">It could not be reached, answered other than OK, redirected in a circle, or its answer was cut off.</exception>
-    public async Task<byte[]> Get(string url, Action<int> received)
+    /// <param name="cancel">Cancelled to give it up; nothing is then answered.</param>
+    /// <exception cref="GitHubNotFoundException">Nothing is there.</exception>
+    /// <exception cref="GitHubUnreachableException">It could not be reached, or gave no answer.</exception>
+    /// <exception cref="GitHubException">It answered other than OK, redirected in a circle, or its answer was cut off.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancel"/> was cancelled before it ended.</exception>
+    public async Task<byte[]> Get(string url, Action<int> received, CancellationToken cancel = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
         ArgumentNullException.ThrowIfNull(received);
@@ -59,17 +67,19 @@ public sealed class GitHub(string project, string userAgent, SceneTree frames)
         while (true)
         {
             if (!asked.Add(url))
-                throw new IOException($"GitHub redirected back to {url}.");
-            (int code, string? location, byte[] body) = await Ask(url, received);
+                throw new GitHubException($"GitHub redirected back to {url}.");
+            (int code, string? location, byte[] body) = await Ask(url, received, cancel);
             if (code is (int)HttpClient.ResponseCode.MovedPermanently or (int)HttpClient.ResponseCode.Found
                 or (int)HttpClient.ResponseCode.TemporaryRedirect or (int)HttpClient.ResponseCode.PermanentRedirect)
             {
-                url = location ?? throw new IOException($"{url} redirected with no Location.");
+                url = location ?? throw new GitHubException($"{url} redirected with no Location.");
                 continue;
             }
 
+            if (code == (int)HttpClient.ResponseCode.NotFound)
+                throw new GitHubNotFoundException($"{url} answered {code}.");
             if (code != (int)HttpClient.ResponseCode.Ok)
-                throw new IOException($"{url} answered {code}.");
+                throw new GitHubException($"{url} answered {code}.");
             return body;
         }
     }
@@ -77,23 +87,25 @@ public sealed class GitHub(string project, string userAgent, SceneTree frames)
     /// <summary>One request: the answer's code, where a redirect points, and its body, each part's length told to <paramref name="received"/>.</summary>
     /// <param name="url">The address asked; one that is not <c>https://</c> is an error.</param>
     /// <param name="received">Called with each part's length in bytes as it comes.</param>
+    /// <param name="cancel">Cancelled to give it up; nothing is then answered.</param>
     /// <returns>The answer's code, whatever it is; where its Location header points, null where it has none; and its body, whole.</returns>
-    private async Task<(int Code, string? Location, byte[] Body)> Ask(string url, Action<int> received)
+    private async Task<(int Code, string? Location, byte[] Body)> Ask(string url, Action<int> received, CancellationToken cancel)
     {
         var address = new Uri(url);
         if (address.Scheme != Uri.UriSchemeHttps)
-            throw new IOException($"{url} is not an https:// address.");
+            throw new GitHubException($"{url} is not an https:// address.");
         using var client = new HttpClient();
-        Expect(client.ConnectToHost($"https://{address.Host}", address.Port, TlsOptions.Client()), $"connect to {address.Host}");
+        if (client.ConnectToHost($"https://{address.Host}", address.Port, TlsOptions.Client()) is var connecting and not Error.Ok)
+            throw new GitHubUnreachableException($"The game could not connect to {address.Host}: {connecting}.");
         while (client.GetStatus() is HttpClient.Status.Resolving or HttpClient.Status.Connecting)
-            await NextFrame(client, frames);
+            await NextFrame(client, frames, cancel);
         if (client.GetStatus() != HttpClient.Status.Connected)
-            throw new IOException($"{address.Host} could not be reached: {client.GetStatus()}.");
+            throw new GitHubUnreachableException($"{address.Host} could not be reached: {client.GetStatus()}.");
         Expect(client.Request(HttpClient.Method.Get, address.PathAndQuery, _headers), $"ask {address.Host}");
         while (client.GetStatus() == HttpClient.Status.Requesting)
-            await NextFrame(client, frames);
+            await NextFrame(client, frames, cancel);
         if (!client.HasResponse())
-            throw new IOException($"{address.Host} gave no answer: {client.GetStatus()}.");
+            throw new GitHubUnreachableException($"{address.Host} gave no answer: {client.GetStatus()}.");
         int code = client.GetResponseCode();
         string? location = client.GetResponseHeadersAsDictionary() is { } headers
             ? headers.Keys.Select(key => key.AsString()).FirstOrDefault(key => key.Equals("Location", StringComparison.OrdinalIgnoreCase)) is { } name
@@ -105,7 +117,7 @@ public sealed class GitHub(string project, string userAgent, SceneTree frames)
         {
             byte[] part = client.ReadResponseBodyChunk();
             if (part.Length == 0)
-                await NextFrame(client, frames);
+                await NextFrame(client, frames, cancel);
             else
             {
                 body.Write(part);
@@ -114,27 +126,39 @@ public sealed class GitHub(string project, string userAgent, SceneTree frames)
         }
 
         if (client.GetStatus() is not (HttpClient.Status.Connected or HttpClient.Status.Disconnected))
-            throw new IOException($"{address.Host}'s answer was cut off: {client.GetStatus()}.");
+            throw new GitHubException($"{address.Host}'s answer was cut off: {client.GetStatus()}.");
         return (code, location, body.ToArray());
     }
 
-    /// <summary>Waits for the tree's next frame, then works <paramref name="client"/> on.</summary>
+    /// <summary>Waits for the tree's next frame, then works <paramref name="client"/> on, unless <paramref name="cancel"/> is cancelled by then.</summary>
     /// <param name="client">The connection, which moves on only as it is polled here.</param>
     /// <param name="frames">The tree whose next frame is waited for.</param>
-    /// <exception cref="IOException">The connection failed.</exception>
-    private static async Task NextFrame(HttpClient client, SceneTree frames)
+    /// <param name="cancel">Cancelled to give it up; nothing is then answered.</param>
+    /// <exception cref="GitHubException">The connection failed.</exception>
+    /// <exception cref="OperationCanceledException">It is cancelled: the connection is closed as the client goes.</exception>
+    private static async Task NextFrame(HttpClient client, SceneTree frames, CancellationToken cancel)
     {
         await client.ToSignal(frames, SceneTree.SignalName.ProcessFrame);
+        cancel.ThrowIfCancellationRequested();
         Expect(client.Poll(), "hear from GitHub");
     }
 
     /// <summary>Throws where Godot says <paramref name="doing"/> failed.</summary>
     /// <param name="error">What Godot answered.</param>
     /// <param name="doing">What was tried, as the error's words go on from "could not".</param>
-    /// <exception cref="IOException"><paramref name="error"/> is a failure.</exception>
+    /// <exception cref="GitHubException"><paramref name="error"/> is a failure.</exception>
     private static void Expect(Error error, string doing)
     {
         if (error != Error.Ok)
-            throw new IOException($"The game could not {doing}: {error}.");
+            throw new GitHubException($"The game could not {doing}: {error}.");
     }
 }
+
+/// <summary>GitHub was asked for something and did not give it.</summary>
+public class GitHubException(string message) : IOException(message);
+
+/// <summary>GitHub answered that nothing is at an address: a repository that moved without a redirect, or is gone.</summary>
+public sealed class GitHubNotFoundException(string message) : GitHubException(message);
+
+/// <summary>GitHub could not be reached, or gave no answer: as where the device has no connection.</summary>
+public sealed class GitHubUnreachableException(string message) : GitHubException(message);

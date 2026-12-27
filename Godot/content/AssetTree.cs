@@ -48,6 +48,12 @@ internal sealed class AssetTree
     /// <summary>The game's assets, which the tree's own files are read through.</summary>
     private readonly IAssetResolver _assets;
 
+    /// <summary>The tree alone, with nothing laid over it: itself where nothing is.</summary>
+    public AssetTree Own => _tree ?? this;
+
+    /// <summary>Whether the data file at <paramref name="path"/> says what the tree alone has it say, what it is made from with it.</summary>
+    public bool IsOwn(string path) => _data.GetValueOrDefault(path) == Own._data.GetValueOrDefault(path);
+
     /// <summary>What each data file has been read as, once, by its path and the type it was read as (<see cref="Read"/>).</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Path, Type Type), object> _read = new();
 
@@ -123,7 +129,7 @@ internal sealed class AssetTree
     public AssetTree LaidOver(IReadOnlyList<string> folders)
     {
         ArgumentNullException.ThrowIfNull(folders);
-        AssetTree tree = _tree ?? this;
+        AssetTree tree = Own;
         var holders = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (string folder in folders)
         {
@@ -251,7 +257,7 @@ internal sealed class AssetTree
 
     /// <summary>
     /// Where a folder laid over the tree gives the value at <paramref name="at"/>: of those that hold the file, the one
-    /// that goes furthest along the path to it, the first of them where several go as far.
+    /// that goes furthest along the path to it, the first of them where several go as far; or the one whose file is no JSON.
     /// </summary>
     /// <param name="path">The data file's path in the tree.</param>
     /// <param name="at">The value's place in the file, names and indexes.</param>
@@ -261,7 +267,17 @@ internal sealed class AssetTree
         (int Depth, ModPlace? Place) best = (-1, null);
         foreach (string folder in _holders.TryGetValue(path, out List<string>? held) ? held : [])
         {
-            (int depth, int line) = Reached(File.ReadAllText(Path.Combine(folder, path)), at);
+            int depth, line;
+            try
+            {
+                (depth, line) = Reached(File.ReadAllText(Path.Combine(folder, path)), at);
+            }
+            catch (JsonReadException wrong)
+            {
+                // A file that is no JSON gives no value: it is what is wrong itself.
+                return new ModPlace(folder, path, wrong.Line);
+            }
+
             if (depth > best.Depth)
                 best = (depth, new ModPlace(folder, path, line));
         }

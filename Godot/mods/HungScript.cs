@@ -24,8 +24,11 @@ internal static class HungScript
     /// <summary>The words of the notice, from the game's own in the player's language; the session gives them as it lays the mods.</summary>
     public static string Words { get; set; } = "";
 
-    /// <summary>What the mod laid from a folder is called, to the player; the session gives it with the words.</summary>
-    public static Func<string, string> NameOf { get; set; } = static folder => folder;
+    /// <summary>
+    /// What the mod laid from each folder is called, to the player. Every session adds those it lays, so that one shown
+    /// beside the game played takes none of that game's away.
+    /// </summary>
+    public static System.Collections.Concurrent.ConcurrentDictionary<string, string> Names { get; } = new();
 
     /// <summary>The code of the mod <paramref name="code"/> goes on, <paramref name="milliseconds"/> after it was called; or is over, where that is null.</summary>
     /// <param name="code">The code of the mod called.</param>
@@ -71,7 +74,7 @@ internal static class HungScript
         RenderingServer.ViewportSetCanvasStacking(tree.Root.GetViewportRid(), canvas, 100, 0);
         Vector2 size = tree.Root.GetVisibleRect().Size;
         Font font = ThemeDB.FallbackFont;
-        string words = $"{NameOf(code.Mod)}\n{Words}";
+        string words = $"{Names.GetValueOrDefault(code.Mod, code.Mod)}\n{Words}";
         float height = font.GetMultilineStringSize(words, HorizontalAlignment.Center, size.X - 2 * Margin, FontSize).Y, top = (size.Y - height) / 2;
         RenderingServer.CanvasItemAddRect(item, new Rect2(0, top - Margin, size.X, height + 2 * Margin), new Color(0, 0, 0, 0.85f));
         font.DrawMultilineString(item, new Vector2(Margin, top + font.GetAscent(FontSize)), words, HorizontalAlignment.Center, size.X - 2 * Margin, FontSize);

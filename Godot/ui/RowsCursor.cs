@@ -104,7 +104,9 @@ public sealed class RowsCursor(CinematicSprite cursor, Action moved, Action<int>
         return taken || input.WasPressed(GameAction.Confirm) || input.WasPressed(GameAction.Pause) ? Asked.Taken : Asked.Nothing;
     }
 
-    private void MoveTo(int row)
+    /// <summary>Moves the cursor to <paramref name="row"/>, as the player's own move does: for a page that works its rows itself.</summary>
+    /// <param name="row">The row, the first being 0.</param>
+    public void MoveTo(int row)
     {
         Row = row;
         moved();

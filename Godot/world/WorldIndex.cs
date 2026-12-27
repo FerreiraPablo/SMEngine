@@ -114,6 +114,11 @@ public sealed class WorldIndex
             ? room
             : throw new InvalidOperationException($"No room of the world has an entry point named \"{entryPoint}\".");
 
+    /// <summary>Whether the room of the scene <paramref name="room"/> is in the world and has the entry point named <paramref name="entryPoint"/>, as a saved game's may no longer.</summary>
+    /// <param name="room">The name the world knows the room by, its file's path.</param>
+    /// <param name="entryPoint">The entry point's name.</param>
+    public bool HasEntry(string room, string entryPoint) => _entryRooms.TryGetValue(entryPoint, out string? holds) && holds == room;
+
     /// <summary>The exit <paramref name="exit"/> as authored.</summary>
     /// <param name="exit">The exit, by its room's scene and its name there.</param>
     /// <returns>What its room's file says of it, for a passage to know before the room is made.</returns>
@@ -155,24 +160,11 @@ public sealed class WorldIndex
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(places);
         ArgumentNullException.ThrowIfNull(joinedAt);
-        var mistakes = new List<string>();
-        mistakes.AddRange(_exits.Keys.Where(exit => !leads.ContainsKey(exit)).Select(exit => $"It says nothing of the exit {exit}."));
-        mistakes.AddRange(leads.Keys.Where(exit => !_exits.ContainsKey(exit)).Select(exit => $"It names {exit}, which the world has not."));
-        mistakes.AddRange(leads.Where(lead => lead.Value is { } to && !_exits.ContainsKey(to)).Select(lead => $"{lead.Key} leads to {lead.Value}, which the world has not."));
-        mistakes.AddRange(_itemTypes.Keys.Where(place => !items.ContainsKey(place)).Select(place => $"It says nothing of the item at \"{place}\"."));
-        mistakes.AddRange(items.Keys.Where(place => !_itemTypes.ContainsKey(place)).Select(place => $"It names an item at \"{place}\", a place the world has not."));
-        mistakes.AddRange(items.Where(item => item.Value.Length == 0).Select(item => $"It names no item type at \"{item.Key}\"."));
-        mistakes.AddRange(_places.Keys.Where(room => !places.ContainsKey(room)).Select(room => $"It says nothing of the place of the room \"{room}\"."));
-        mistakes.AddRange(places.Keys.Where(room => !_places.ContainsKey(room)).Select(room => $"It places the room \"{room}\", which the world has not."));
-        mistakes.AddRange(joinedAt.Keys.Where(area => !places.Values.Any(place => place.Area == area)).Select(area => $"It joins the area \"{area}\" in one map, which no room of it is in."));
         shapes ??= new Dictionary<string, IReadOnlyList<Vector2I>>();
-        mistakes.AddRange(shapes.Keys.Where(room => !_places.ContainsKey(room)).Select(room => $"It shapes the room \"{room}\", which the world has not."));
         heads ??= new Dictionary<ExitRef, ExitHead>();
-        mistakes.AddRange(heads.Keys.Where(exit => !_exits.ContainsKey(exit)).Select(exit => $"It says what stands at {exit}, which the world has not."));
         clamps ??= new Dictionary<ExitRef, ArrivalClamp>();
-        mistakes.AddRange(clamps.Keys.Where(exit => !_exits.ContainsKey(exit)).Select(exit => $"It holds the player arriving through {exit}, which the world has not."));
         objectives ??= [];
-        mistakes.AddRange(objectives.Where(objective => !_places.ContainsKey(objective.Room)).Select(objective => $"It marks the objective \"{objective.Done}\" in the room \"{objective.Room}\", which the world has not."));
+        List<string> mistakes = MistakesOf(leads, items, places, joinedAt, shapes, heads, clamps, objectives);
         if (mistakes.Count > 0)
             throw new InvalidOperationException("The layout does not fit the world:\n" + string.Join("\n", mistakes));
         return new WorldLayout(
@@ -188,9 +180,33 @@ public sealed class WorldIndex
             isAuthored: false);
     }
 
+    /// <summary>What keeps a layout of what <see cref="Laid"/> is given from fitting the world, a sentence each; none for one that fits.</summary>
+    internal List<string> MistakesOf(
+        IReadOnlyDictionary<ExitRef, ExitRef?> leads, IReadOnlyDictionary<string, string> items, IReadOnlyDictionary<string, RoomPlace> places,
+        IReadOnlyDictionary<string, Vector2I> joinedAt, IReadOnlyDictionary<string, IReadOnlyList<Vector2I>> shapes,
+        IReadOnlyDictionary<ExitRef, ExitHead> heads, IReadOnlyDictionary<ExitRef, ArrivalClamp> clamps, IReadOnlyList<LayoutObjective> objectives)
+    {
+        var mistakes = new List<string>();
+        mistakes.AddRange(_exits.Keys.Where(exit => !leads.ContainsKey(exit)).Select(exit => $"It says nothing of the exit {exit}."));
+        mistakes.AddRange(leads.Keys.Where(exit => !_exits.ContainsKey(exit)).Select(exit => $"It names {exit}, which the world has not."));
+        mistakes.AddRange(leads.Where(lead => lead.Value is { } to && !_exits.ContainsKey(to)).Select(lead => $"{lead.Key} leads to {lead.Value}, which the world has not."));
+        mistakes.AddRange(_itemTypes.Keys.Where(place => !items.ContainsKey(place)).Select(place => $"It says nothing of the item at \"{place}\"."));
+        mistakes.AddRange(items.Keys.Where(place => !_itemTypes.ContainsKey(place)).Select(place => $"It names an item at \"{place}\", a place the world has not."));
+        mistakes.AddRange(items.Where(item => item.Value.Length == 0).Select(item => $"It names no item type at \"{item.Key}\"."));
+        mistakes.AddRange(_places.Keys.Where(room => !places.ContainsKey(room)).Select(room => $"It says nothing of the place of the room \"{room}\"."));
+        mistakes.AddRange(places.Keys.Where(room => !_places.ContainsKey(room)).Select(room => $"It places the room \"{room}\", which the world has not."));
+        mistakes.AddRange(joinedAt.Keys.Where(area => !places.Values.Any(place => place.Area == area)).Select(area => $"It joins the area \"{area}\" in one map, which no room of it is in."));
+        mistakes.AddRange(shapes.Keys.Where(room => !_places.ContainsKey(room)).Select(room => $"It shapes the room \"{room}\", which the world has not."));
+        mistakes.AddRange(heads.Keys.Where(exit => !_exits.ContainsKey(exit)).Select(exit => $"It says what stands at {exit}, which the world has not."));
+        mistakes.AddRange(clamps.Keys.Where(exit => !_exits.ContainsKey(exit)).Select(exit => $"It holds the player arriving through {exit}, which the world has not."));
+        mistakes.AddRange(objectives.Where(objective => !_places.ContainsKey(objective.Room)).Select(objective => $"It marks the objective \"{objective.Done}\" in the room \"{objective.Room}\", which the world has not."));
+        return mistakes;
+    }
+
     /// <summary>
     /// The world of <paramref name="definition"/>'s rooms (<see cref="GameDefinition.RoomsIn"/>), as
     /// <paramref name="content"/> gives them: read once for a list of rooms and a library, until other mods are laid over it.
+    /// Where those laid touch nothing it is read from, it is the assets tree's own, read once for every library of the tree.
     /// </summary>
     /// <param name="definition">The game, which lists its rooms and reads the outline of each.</param>
     /// <param name="content">The files, with the mods laid over them as they are now.</param>
@@ -207,7 +223,22 @@ public sealed class WorldIndex
                 return known;
         }
 
-        WorldIndex index = Of(all.Select(scene => definition.OutlineOf(scene, content)), content);
+        // Mods that touch no room leave the world as the game has it, which is read already for the game beside this one.
+        List<OwnIndex> own = OwnMade.GetOrCreateValue(content.Own);
+        WorldIndex? index;
+        lock (own)
+            index = own.FirstOrDefault(each => each.Rooms.SequenceEqual(all) && each.Rooms.All(content.IsOwn) && each.Definitions.All(content.IsOwn))?.Index;
+        if (index is null)
+        {
+            index = Of(all.Select(scene => definition.OutlineOf(scene, content)), content);
+            string[] definitions = [.. content.DefinitionsRead];
+            if (all.All(content.IsOwn) && definitions.All(content.IsOwn))
+            {
+                lock (own)
+                    own.Add(new OwnIndex(all, definitions, index));
+            }
+        }
+
         lock (made)
             made[rooms] = index;
         return index;
@@ -314,4 +345,10 @@ public sealed class WorldIndex
 
     /// <summary>The indexes made so far, by the content they were made from and the list of rooms.</summary>
     private static readonly ConditionalWeakTable<ContentLibrary, Dictionary<string, WorldIndex>> Made = [];
+
+    /// <summary>An index read from an assets tree's own files alone: the rooms' and the definitions'.</summary>
+    private sealed record OwnIndex(IReadOnlyList<string> Rooms, IReadOnlyList<string> Definitions, WorldIndex Index);
+
+    /// <summary>The indexes made so far from the tree's own files alone, by the tree.</summary>
+    private static readonly ConditionalWeakTable<AssetTree, List<OwnIndex>> OwnMade = [];
 }

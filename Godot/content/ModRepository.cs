@@ -1,3 +1,4 @@
+using System.Threading;
 using System.Threading.Tasks;
 using Engine.Core;
 using Godot;
@@ -44,22 +45,24 @@ public static class ModRepository
     /// <param name="named">The repository's owner and name with a slash between, as in GitHub's addresses.</param>
     /// <param name="running">The game's own version; null for a developer's build, which has none.</param>
     /// <param name="github">GitHub, as the game asks it.</param>
-    /// <exception cref="IOException">GitHub could not be asked, or did not answer: the repository or its list of mods is not there.</exception>
+    /// <exception cref="GitHubNotFoundException">The repository or its list of mods is not there.</exception>
+    /// <exception cref="IOException">GitHub could not be asked, or did not answer.</exception>
     /// <exception cref="InvalidDataException">Its list is wrong: a mod's id or name.</exception>
-    public static async Task<(string Repository, IReadOnlyList<RepositoryMod> Mods)> List(string named, NuGetVersion? running, GitHub github)
+    /// <param name="cancel">Cancelled to give it up; nothing is then answered.</param>
+    public static async Task<(string Repository, IReadOnlyList<RepositoryMod> Mods)> List(string named, NuGetVersion? running, GitHub github, CancellationToken cancel = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(named);
         var found = new Engine.Values.GitHubRepositoryData();
-        found.Deserialize(await Text($"{GitHub.Api}/repos/{named}", github));
+        found.Deserialize(await Text($"{GitHub.Api}/repos/{named}", github, cancel));
         string repository = found.FullName;
         var commit = new Engine.Values.GitHubCommitData();
         string read = string.Equals(repository, github.Project, StringComparison.OrdinalIgnoreCase) ? ProjectBranch(running) : "HEAD";
-        commit.Deserialize(await Text($"{GitHub.Api}/repos/{repository}/commits/{Uri.EscapeDataString(read)}", github));
+        commit.Deserialize(await Text($"{GitHub.Api}/repos/{repository}/commits/{Uri.EscapeDataString(read)}", github, cancel));
         var manifest = new Engine.Values.ModRepositoryData();
         string path = $"{Folder}/{Manifest}";
         try
         {
-            manifest.Deserialize(await Text(FileOf(repository, commit.Sha, path), github));
+            manifest.Deserialize(await Text(FileOf(repository, commit.Sha, path), github, cancel));
         }
         catch (Engine.Json.JsonReadException wrong)
         {
@@ -102,6 +105,7 @@ public static class ModRepository
             Source = repository,
             Revision = mod.Revision,
             Options = mod.Options,
+            Settings = mod.Settings,
             Tags = mod.Tags,
             Previews = mod.Previews,
         };
@@ -109,23 +113,31 @@ public static class ModRepository
     }
 
     /// <summary>
-    /// Installs <paramref name="mod"/> into <paramref name="mods"/>: every file of its <c>Release</c> folder, downloaded at the
-    /// commit it was found at, with its manifest as the repository's gives it. Nothing is changed where it cannot be installed. <paramref name="progress"/> is told how much of it is
-    /// done, from none to all (#4926): the bytes of its files downloaded of all of them, all once they are written.
+    /// Downloads every file of <paramref name="mod"/>'s <c>Release</c> folder, at the commit it was found at, by its path
+    /// there, for <see cref="Install"/>; nothing is changed by it. <paramref name="progress"/> is told how much of it is done,
+    /// from none to all (#4926): the bytes of its files downloaded of all of them.
     /// </summary>
-    /// <param name="mods">The player's installed mods, which it joins, or takes the place of an earlier one of its id in.</param>
     /// <param name="mod">The mod as it was found in its repository's list.</param>
     /// <param name="github">GitHub, as the game asks it.</param>
     /// <param name="progress">Told a share from 0 to 1, again and again as the bytes come.</param>
     /// <exception cref="IOException">GitHub could not be asked, or did not answer.</exception>
     /// <exception cref="InvalidDataException">Its folder is not there, GitHub gave it cut short, or it holds a manifest of its own, a submodule or a file Git LFS keeps elsewhere.</exception>
-    public static async Task<InstalledMod> Install(InstalledMods mods, RepositoryMod mod, GitHub github, IProgress<double> progress)
+    /// <param name="cancel">Cancelled to give it up; nothing is then answered.</param>
+    /// <exception cref="OperationCanceledException"><paramref name="cancel"/> was cancelled before it ended.</exception>
+    public static async Task<IReadOnlyList<(string Path, byte[] Bytes)>> Download(RepositoryMod mod, GitHub github, IProgress<double> progress, CancellationToken cancel = default)
     {
-        ArgumentNullException.ThrowIfNull(mods);
         ArgumentNullException.ThrowIfNull(mod);
         ArgumentNullException.ThrowIfNull(progress);
+        (string within, Engine.Values.GitHubTreeData folder) = await ReleaseFolder(mod, github, cancel);
+        return await FilesOf(mod, within, folder, github, progress, cancel);
+    }
+
+    /// <summary>How many files are downloaded at once.</summary>
+    private const int AtOnce = 8;
+
+    private static async Task<IReadOnlyList<(string Path, byte[] Bytes)>> FilesOf(RepositoryMod mod, string within, Engine.Values.GitHubTreeData folder, GitHub github, IProgress<double> progress, CancellationToken cancel)
+    {
         string repository = mod.Repository;
-        (string within, Engine.Values.GitHubTreeData folder) = await ReleaseFolder(mod, github);
         if (folder.Tree.FirstOrDefault(entry => entry.Type == "commit") is { } submodule)
             throw new InvalidDataException($"{repository}'s {within}/{submodule.Path} is a submodule, which a mod cannot hold.");
         if (folder.Tree.Any(entry => entry.Path == InstalledMods.ManifestFile))
@@ -134,20 +146,64 @@ public static class ModRepository
         long total = blobs.Sum(file => file.Size ?? throw new InvalidDataException($"GitHub gave {repository}'s {within}/{file.Path} no size."));
         long downloaded = 0;
         progress.Report(0);
-        var files = new List<(string Path, byte[] Bytes)>();
-        foreach (Engine.Values.GitHubTreeEntryData file in blobs)
+
+        // Several at once, as each is a request of its own and most are small; the first that fails gives up the rest.
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        using var room = new SemaphoreSlim(AtOnce);
+        async Task<(string Path, byte[] Bytes)> One(Engine.Values.GitHubTreeEntryData file)
         {
             string path = $"{within}/{file.Path}";
-            byte[] bytes = await github.Get(FileOf(repository, mod.Commit, path), length =>
+            await room.WaitAsync(stop.Token);
+            try
             {
-                downloaded += length;
-                progress.Report(total == 0 ? 0 : Math.Min(1, (double)downloaded / total));
-            });
-            RefusePointer(bytes, path);
-            files.Add((file.Path, bytes));
+                byte[] bytes = await github.Get(FileOf(repository, mod.Commit, path), length =>
+                {
+                    downloaded += length;
+                    progress.Report(total == 0 ? 0 : Math.Min(1, (double)downloaded / total));
+                }, stop.Token);
+                RefusePointer(bytes, path);
+                return (file.Path, bytes);
+            }
+            catch
+            {
+                stop.Cancel();
+                throw;
+            }
+            finally
+            {
+                room.Release();
+            }
         }
 
-        InstalledMod installed = await Task.Run(() => mods.Install(staging => Fill(staging, mod.Manifest, files)));
+        return await Task.WhenAll(blobs.Select(One));
+    }
+
+    /// <summary>
+    /// Installs <paramref name="mod"/> into <paramref name="mods"/> from the <paramref name="files"/> of its folder
+    /// (<see cref="Download"/>), with its manifest as the repository's gives it. Nothing is changed where it cannot be installed.
+    /// </summary>
+    /// <param name="mods">The player's installed mods, which it joins, or takes the place of an earlier one of its id in.</param>
+    /// <param name="mod">The mod as it was found in its repository's list.</param>
+    /// <param name="files">Each file by its path within the mod.</param>
+    /// <exception cref="InvalidDataException">A file lies outside the mod, or what it needs cannot be read.</exception>
+    public static InstalledMod Install(InstalledMods mods, RepositoryMod mod, IReadOnlyList<(string Path, byte[] Bytes)> files)
+    {
+        ArgumentNullException.ThrowIfNull(mods);
+        ArgumentNullException.ThrowIfNull(mod);
+        return mods.Install(staging => Fill(staging, mod.Manifest, files));
+    }
+
+    /// <summary>Downloads <paramref name="mod"/>'s files (<see cref="Download"/>) and installs it into <paramref name="mods"/> from them.</summary>
+    /// <param name="mods">The player's installed mods, which it joins, or takes the place of an earlier one of its id in.</param>
+    /// <param name="mod">The mod as it was found in its repository's list.</param>
+    /// <param name="github">GitHub, as the game asks it.</param>
+    /// <param name="progress">Told a share from 0 to 1, again and again as the bytes come.</param>
+    /// <exception cref="IOException">GitHub could not be asked, or did not answer.</exception>
+    /// <exception cref="InvalidDataException">It cannot be downloaded or installed as it is.</exception>
+    public static async Task<InstalledMod> Install(InstalledMods mods, RepositoryMod mod, GitHub github, IProgress<double> progress)
+    {
+        IReadOnlyList<(string Path, byte[] Bytes)> files = await Download(mod, github, progress);
+        InstalledMod installed = await Task.Run(() => Install(mods, mod, files));
         progress.Report(1);
         return installed;
     }
@@ -196,20 +252,21 @@ public static class ModRepository
     /// <param name="github">GitHub, as the game asks it.</param>
     /// <exception cref="IOException">GitHub could not be asked, or did not answer.</exception>
     /// <exception cref="InvalidDataException">A preview is not in its folder, is kept by Git LFS, or is no PNG.</exception>
-    public static async Task<IReadOnlyList<Image>> Previews(RepositoryMod mod, GitHub github)
+    /// <param name="cancel">Cancelled to give it up; nothing is then answered.</param>
+    public static async Task<IReadOnlyList<Image>> Previews(RepositoryMod mod, GitHub github, CancellationToken cancel = default)
     {
         ArgumentNullException.ThrowIfNull(mod);
         IReadOnlyList<string> previews = mod.Manifest.Previews ?? [];
         if (previews.Count == 0)
             return [];
-        (string within, Engine.Values.GitHubTreeData folder) = await ReleaseFolder(mod, github);
+        (string within, Engine.Values.GitHubTreeData folder) = await ReleaseFolder(mod, github, cancel);
         var pictures = new List<Image>();
         foreach (string preview in previews)
         {
             Engine.Values.GitHubTreeEntryData file = folder.Tree.FirstOrDefault(entry => entry.Path == preview && entry.Type == "blob")
                 ?? throw new InvalidDataException($"{mod.Repository}'s {within} has no {preview}, which its {Folder}/{Manifest} names as a preview.");
             string path = $"{within}/{preview}";
-            byte[] bytes = await github.Get(FileOf(mod.Repository, mod.Commit, path));
+            byte[] bytes = await github.Get(FileOf(mod.Repository, mod.Commit, path), cancel);
             RefusePointer(bytes, path);
             pictures.Add(PictureOf(bytes, preview));
         }
@@ -233,18 +290,19 @@ public static class ModRepository
     /// <param name="github">GitHub, as the game asks it.</param>
     /// <exception cref="IOException">GitHub could not be asked, or did not answer.</exception>
     /// <exception cref="InvalidDataException">The folder is not there, or GitHub gave it cut short.</exception>
-    private static async Task<(string Within, Engine.Values.GitHubTreeData Folder)> ReleaseFolder(RepositoryMod mod, GitHub github)
+    /// <param name="cancel">Cancelled to give it up; nothing is then answered.</param>
+    private static async Task<(string Within, Engine.Values.GitHubTreeData Folder)> ReleaseFolder(RepositoryMod mod, GitHub github, CancellationToken cancel)
     {
         string repository = mod.Repository;
         string within = $"{Folder}/{mod.Id}/{Released}";
         string sha = mod.Tree;
         foreach (string step in within.Split('/'))
         {
-            sha = (await Tree(repository, sha, whole: false, github)).Tree.FirstOrDefault(entry => entry.Path == step && entry.Type == "tree")?.Sha
+            sha = (await Tree(repository, sha, whole: false, github, cancel)).Tree.FirstOrDefault(entry => entry.Path == step && entry.Type == "tree")?.Sha
                 ?? throw new InvalidDataException($"{repository} has no folder {within}, which its {Folder}/{Manifest} names.");
         }
 
-        Engine.Values.GitHubTreeData folder = await Tree(repository, sha, whole: true, github);
+        Engine.Values.GitHubTreeData folder = await Tree(repository, sha, whole: true, github, cancel);
         if (folder.Truncated)
             throw new InvalidDataException($"GitHub gave {repository}'s {within} cut short.");
         return (within, folder);
@@ -280,11 +338,12 @@ public static class ModRepository
     /// <exception cref="IOException">GitHub could not be asked, or did not answer.</exception>
     /// <exception cref="InvalidDataException">The repository offers it no more, or its list is wrong.</exception>
     /// <exception cref="InvalidOperationException">The mod names no repository.</exception>
-    public static async Task<RepositoryMod?> UpdateOf(InstalledMod mod, NuGetVersion? running, GitHub github)
+    /// <param name="cancel">Cancelled to give it up; nothing is then answered.</param>
+    public static async Task<RepositoryMod?> UpdateOf(InstalledMod mod, NuGetVersion? running, GitHub github, CancellationToken cancel = default)
     {
         ArgumentNullException.ThrowIfNull(mod);
         string repository = mod.Manifest.Source ?? throw new InvalidOperationException($"The mod \"{mod.Id}\" names no repository to update from.");
-        RepositoryMod offered = (await List(repository, running, github)).Mods.FirstOrDefault(each => each.Id == mod.Id)
+        RepositoryMod offered = (await List(repository, running, github, cancel)).Mods.FirstOrDefault(each => each.Id == mod.Id)
             ?? throw new InvalidDataException($"{repository} offers no mod \"{mod.Id}\".");
         return offered.Updates(mod) ? offered : null;
     }
@@ -309,12 +368,18 @@ public static class ModRepository
     public static string ProjectBranch(NuGetVersion? running) =>
         running is null || running.IsPreRelease ? "main" : $"release/v{running.Major}.{running.Minor}.0";
 
+    /// <summary>The trees read so far. A tree's hash is of what it holds, so one never changes, and GitHub answers only so many requests an hour.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string Repository, string Sha, bool Whole), Engine.Values.GitHubTreeData> s_trees = new();
+
     /// <summary>The tree <paramref name="sha"/> of <paramref name="repository"/>; <paramref name="whole"/>, with everything beneath it.</summary>
-    private static async Task<Engine.Values.GitHubTreeData> Tree(string repository, string sha, bool whole, GitHub github)
+    /// <param name="cancel">Cancelled to give it up; nothing is then answered.</param>
+    private static async Task<Engine.Values.GitHubTreeData> Tree(string repository, string sha, bool whole, GitHub github, CancellationToken cancel)
     {
+        if (s_trees.TryGetValue((repository, sha, whole), out Engine.Values.GitHubTreeData? known))
+            return known;
         var tree = new Engine.Values.GitHubTreeData();
-        tree.Deserialize(await Text($"{GitHub.Api}/repos/{repository}/git/trees/{sha}{(whole ? "?recursive=1" : "")}", github));
-        return tree;
+        tree.Deserialize(await Text($"{GitHub.Api}/repos/{repository}/git/trees/{sha}{(whole ? "?recursive=1" : "")}", github, cancel));
+        return s_trees[(repository, sha, whole)] = tree;
     }
 
     /// <summary>Where the file <paramref name="path"/> of <paramref name="repository"/> is served as it was at <paramref name="commit"/>.</summary>
@@ -327,7 +392,8 @@ public static class ModRepository
     /// <summary>What GitHub answers at an address, read as UTF-8 text.</summary>
     /// <param name="url">The address, of its API or of a file.</param>
     /// <param name="github">GitHub, as the game asks it.</param>
-    private static async Task<string> Text(string url, GitHub github) => System.Text.Encoding.UTF8.GetString(await github.Get(url));
+    /// <param name="cancel">Cancelled to give it up; nothing is then answered.</param>
+    private static async Task<string> Text(string url, GitHub github, CancellationToken cancel) => System.Text.Encoding.UTF8.GetString(await github.Get(url, cancel));
 }
 
 /// <summary>A mod a GitHub repository offers (<see cref="ModRepository"/>), as its files are there.</summary>

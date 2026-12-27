@@ -55,6 +55,13 @@ public sealed partial record ModFailure(
         return null;
     }
 
+    /// <summary>Whether <paramref name="other"/> is the same failure of the same mod: the words' places compared by what they hold.</summary>
+    public bool Equals(ModFailure? other) =>
+        other is not null && (Mod, Name, File, Line, Problem) == (other.Mod, other.Name, other.File, other.Line, other.Problem)
+        && Words?.Name == other.Words?.Name && (Words?.Given ?? []).SequenceEqual(other.Words?.Given ?? []);
+
+    public override int GetHashCode() => HashCode.Combine(Mod, File, Line, Problem, Words?.Name);
+
     /// <summary>A failure at a place in a folder laid over the assets, as one of the mod that folder is of; null where it is no mod's.</summary>
     /// <param name="mods">The mods installed.</param>
     /// <param name="folder">The folder, a mod's or one of its options', as an absolute path.</param>

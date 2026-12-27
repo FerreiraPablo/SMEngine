@@ -182,6 +182,18 @@ public sealed class ContentLibrary
     }
 
     /// <summary>
+    /// A library of the same tree with nothing laid over it yet, which keeps what it loads to itself: for another game beside
+    /// the one played, with mods of its own laid.
+    /// </summary>
+    public ContentLibrary WithNothingLaid() => new(this, new LoadedPictures { Assets = _textures.Assets.LaidOver([]) });
+
+    private ContentLibrary(ContentLibrary of, LoadedPictures textures)
+    {
+        PlayersTrackForms = of.PlayersTrackForms;
+        _textures = textures;
+    }
+
+    /// <summary>
     /// The names of the picture at <paramref name="picture"/>: every name that shows its pixels, itself among them, as
     /// one stored picture is named for each thing that shows it. Whatever is drawn in place of a picture can be drawn in
     /// place of the others.
@@ -502,6 +514,15 @@ public sealed class ContentLibrary
 
     /// <summary>Lets go of what mods' code was given of things that are gone, as a room and what stood in it go.</summary>
     internal void LetGoOfGone() => _textures.Code.LetGoOfGone();
+
+    /// <summary>Whether the data file at <paramref name="path"/> says what it says with nothing laid over the tree.</summary>
+    internal bool IsOwn(string path) => _textures.Assets.IsOwn(path);
+
+    /// <summary>The tree as it is with nothing laid over it: one for a library and those made from it (<see cref="WithNothingLaid"/>), another once a file of the tree's own is replaced.</summary>
+    internal AssetTree Own => _textures.Assets.Own;
+
+    /// <summary>The definitions whose scenes have been asked for since what is laid last changed (<see cref="SceneOf"/>).</summary>
+    internal IReadOnlyCollection<string> DefinitionsRead => _textures.DefinedScenes.Keys;
 
     /// <summary>The file the first folder laid over the tree that holds one holds for <paramref name="path"/>, as an absolute path, or null where none does.</summary>
     /// <param name="path">A path in the tree, a picture's by its name.</param>

@@ -59,6 +59,13 @@ public abstract partial class TouchLayoutScreen(GameMode over) : GameMode
     /// <summary>The lettering the controls' words, and its own buttons', are in. Asked for as the screen is shown, and after.</summary>
     protected abstract TouchLook Look { get; }
 
+    /// <summary>The colour of the outline about the control chosen, and of the handle it is resized by.</summary>
+    protected virtual Color Marks => TouchLook.Outline;
+
+    /// <summary>One of its two buttons, <see cref="BackWords"/>' and <see cref="ResetWords"/>', which it places and has taps on.</summary>
+    /// <param name="words">What is written on it.</param>
+    protected virtual TouchButton MakeButton(string words) => new(words, words, TouchButton.LongSize(Look, words, 0), round: false, Look);
+
     /// <summary>The sound a choice makes. Asked for as the screen is shown.</summary>
     protected abstract string ChoiceSound { get; }
 
@@ -84,7 +91,7 @@ public abstract partial class TouchLayoutScreen(GameMode over) : GameMode
     protected override void Enter()
     {
         _sound = ChoiceSound;
-        TouchLook look = Look;
+        _handle.Colour = Marks;
         _back = Button("Back", BackWords);
         _reset = Button("Reset", ResetWords);
         AddChild(_screen);
@@ -96,11 +103,18 @@ public abstract partial class TouchLayoutScreen(GameMode over) : GameMode
         _screen.AddChild(_reset);
         Lay();
 
-        TouchButton Button(string name, string words) =>
-            new(name, Session.Text.Get(words), TouchButton.LongSize(look, Session.Text.Get(words), 0), round: false, look) { Name = name };
+        TouchButton Button(string name, string words)
+        {
+            TouchButton button = MakeButton(Session.Text.Get(words));
+            button.Name = name;
+            return button;
+        }
     }
 
-    /// <summary>How tall the HUD's strip is, of the play this is laid over.</summary>
+    /// <summary>How tall the HUD's strip is in play, for where no play is beneath to say: none, unless the game has one.</summary>
+    protected virtual int StripWithNoPlay => 0;
+
+    /// <summary>How tall the HUD's strip is, of the play this is laid over, where there is any.</summary>
     private int Strip
     {
         get
@@ -108,7 +122,7 @@ public abstract partial class TouchLayoutScreen(GameMode over) : GameMode
             GameMode? under = over;
             while (under is not null and not PlayingMode)
                 under = under.Keeps;
-            return (under as PlayingMode)?.Hud is { } hud ? hud.StripHeight : throw new InvalidOperationException("The touch controls are moved over play, and there is none beneath.");
+            return (under as PlayingMode)?.Hud is { } hud ? hud.StripHeight : StripWithNoPlay;
         }
     }
 
@@ -270,6 +284,9 @@ public partial class ResizeHandle : Node2D
     /// <summary>Whether a finger has hold of the handle, which is then drawn white.</summary>
     private bool _held;
 
+    /// <summary>The colour of both; the handle is white while a finger has hold of it.</summary>
+    public Color Colour { get; set; } = TouchLook.Outline;
+
     /// <summary>Where the handle's middle is.</summary>
     public Vector2 At { get; private set; }
 
@@ -288,7 +305,7 @@ public partial class ResizeHandle : Node2D
     /// <inheritdoc/>
     public override void _Draw()
     {
-        DrawRect(new Rect2(_around.Position + new Vector2(0.5f, 0.5f), _around.Size - Vector2.One), TouchLook.Outline, filled: false);
-        DrawCircle(At, Radius, _held ? Colors.White : TouchLook.Outline);
+        DrawRect(new Rect2(_around.Position + new Vector2(0.5f, 0.5f), _around.Size - Vector2.One), Colour, filled: false);
+        DrawCircle(At, Radius, _held ? Colors.White : Colour);
     }
 }

@@ -119,7 +119,7 @@ public sealed partial class OptionRows(GameSession session)
     {
         ArgumentNullException.ThrowIfNull(setting);
         string own = World.PlacedKind.SnakeCase(setting.Name), name = $"menu_{own}";
-        return setting switch
+        OptionsRow row = setting switch
         {
             SwitchSetting on => Toggle(name, () => on.Read(Configuration), now => on.Write(Configuration, now)),
             LevelSetting level => new(Words(name), () => $"{level.Read(Configuration)}", by => level.Write(Configuration, level.Read(Configuration) + by * level.Step),
@@ -128,6 +128,23 @@ public sealed partial class OptionRows(GameSession session)
                 by => choice.Write(Configuration, Choices.Stepped(choice.Read(Configuration), choice.Choices, by)), About: About(name)),
             _ => throw new ArgumentException($"There is no row for a {setting.GetType().Name}.", nameof(setting)),
         };
+        (Func<bool> differs, Action restores) = setting switch
+        {
+            SwitchSetting on => PutBack(on.Read, on.Write),
+            LevelSetting level => PutBack(level.Read, level.Write),
+            ChoiceSetting choice => PutBack(choice.Read, choice.Write),
+            _ => throw new ArgumentException($"There is no row for a {setting.GetType().Name}.", nameof(setting)),
+        };
+        return row with { Differs = differs, Restores = restores };
+    }
+
+    /// <summary>Whether a setting is other than a new player has it, asked anew each time, and what puts it back.</summary>
+    /// <param name="read">Reads the setting from a configuration.</param>
+    /// <param name="write">Writes it to one.</param>
+    private (Func<bool> Differs, Action Restores) PutBack<T>(Func<IConfiguration, T> read, Action<IConfiguration, T> write)
+    {
+        T first = read(new ConfigurationRoot([], static (key, value) => (key, value)));
+        return (() => !EqualityComparer<T>.Default.Equals(read(Configuration), first), () => write(Configuration, first));
     }
 
     /// <summary>

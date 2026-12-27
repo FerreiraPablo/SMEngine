@@ -55,6 +55,12 @@ public sealed partial class ModManifestData
     /// </summary>
     public List<ModOptionData>? Options { get; set; }
 
+    /// <summary>
+    /// The options, by their ids, the game's settings show too, each with the tab of them it is shown on: the same
+    /// switch as on the mod's page. Only an option of look or sound is shown there. None for a mod with none.
+    /// </summary>
+    public Dictionary<string, string>? Settings { get; set; }
+
     /// <summary>The words it is found by, as the MODS page shows them and as its search and its TAG go by; none for a mod that gives none.</summary>
     public List<string>? Tags { get; set; }
 

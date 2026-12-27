@@ -24,7 +24,8 @@ public sealed class GameSession
     /// <summary>
     /// Starts a session of <paramref name="definition"/>'s game, showing its modes in <paramref name="host"/> and
     /// loading its assets through <paramref name="content"/>, the switched-on <paramref name="mods"/> laid over them before
-    /// anything is read (#4860).
+    /// anything is read (#4860); and reading the world as <paramref name="world"/>, another session's index of the same
+    /// game's, where it is given, in place of making its own.
     /// </summary>
     /// <param name="definition">The game to be played, from which everything of its own is made.</param>
     /// <param name="host">The picture its modes are drawn in.</param>
@@ -32,7 +33,8 @@ public sealed class GameSession
     /// <param name="mods">The mods installed.</param>
     /// <param name="saves">The save slots.</param>
     /// <param name="options">The player's bindings, and their configuration as it is kept.</param>
-    public GameSession(GameDefinition definition, GamePicture host, ContentLibrary content, InstalledMods mods, SaveFile saves, Options options)
+    /// <param name="world">Another session's index of the same game's world; null to make its own.</param>
+    public GameSession(GameDefinition definition, GamePicture host, ContentLibrary content, InstalledMods mods, SaveFile saves, Options options, WorldIndex? world = null)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(host);
@@ -47,6 +49,7 @@ public sealed class GameSession
         Mods = mods;
         Saves = saves;
         Options = options;
+        _worldIndex = world;
         Configuration = definition.ConfigurationOf(options);
         Schemes = new ControlSchemes(this);
         LayMods();
@@ -113,13 +116,21 @@ public sealed class GameSession
     private ModFailure? _untold;
 
     /// <summary>
+    /// What the player has been told of in the mods as they were laid: a mod set aside for it is set aside again, with no
+    /// telling, as the mods are laid again for a switch of another. Forgotten as their files are read again, as what is
+    /// wrong then is wrong in the files as they are now.
+    /// </summary>
+    private readonly HashSet<ModFailure> _told = [];
+
+    /// <summary>
     /// Lays the mods switched on over the assets, whatever game is played, but for the parts that change play while play is
     /// held to the game's own (<see cref="GameDefinition.HoldsPlayToItsOwn"/>). It does so as the session begins, and again
     /// whenever the mods or the hold may have changed. Where that changes what is laid, the words and their font are read
     /// again as next asked. Returns whether it changed what is laid.
     /// </summary>
     /// <remarks>
-    /// One that cannot be laid, or lacks what it needs, is left out, and the player told of it as the update ends.
+    /// One that cannot be laid, or lacks what it needs, is left out, and the player told of it as the update ends, unless
+    /// told of it already since the mods' files were last read.
     /// </remarks>
     public bool LayMods() => LayMods(filesChanged: false);
 
@@ -138,6 +149,8 @@ public sealed class GameSession
     private bool LayMods(bool filesChanged)
     {
         bool changed = false, held = Definition.HoldsPlayToItsOwn(this);
+        if (filesChanged)
+            _told.Clear();
         while (true)
         {
             // Asked on every update of play: nothing is worked out where nothing has changed since.
@@ -155,7 +168,9 @@ public sealed class GameSession
             {
                 GD.PrintErr($"The mod \"{failure.Mod}\" is not laid: {exception}");
                 Mods.SetAside(failure);
-                (_untold, changed) = (failure, true);
+                changed = true;
+                if (!_told.Contains(failure))
+                    _untold = failure;
             }
         }
     }
@@ -186,7 +201,9 @@ public sealed class GameSession
         lock (_areas)
             _areas.Clear();
         if (layers.Count > 0 && Text.Has("mod_hung"))
-            (Engine.Mods.HungScript.Words, Engine.Mods.HungScript.NameOf) = (Text.Get("mod_hung"), folder => Mods.HolderOf(folder)?.Mod.Manifest.Name ?? folder);
+            Engine.Mods.HungScript.Words = Text.Get("mod_hung");
+        foreach (string layer in layers)
+            Engine.Mods.HungScript.Names[layer] = Mods.HolderOf(layer)?.Mod.Manifest.Name ?? layer;
         _player?.Inventory.GoBy(Definition.ReadAbilities(Content));
         (_decisions, _rules) = (null, null);
 
@@ -890,14 +907,23 @@ public sealed class GameSession
     /// <summary>
     /// Draws the looks of the room in play, and the pages looks draw, for a frame about to be shown, once its updates have been played (#5311): the
     /// loop asks it once a frame, and never where nothing is drawn. A look whose code fails stops play to tell of it, as a
-    /// mod's failure in play does.
+    /// mod's failure in play does. The games shown within its picture draw theirs with it (<see cref="Within"/>).
     /// </summary>
     public void DrawLooks()
     {
         InLooks(static looks => looks.DrawFrame());
         if (PagesShown.Count > 0)
             Guarded(PagesShown, static pages => pages.ForEach(static page => page.DrawPage()));
+        foreach (GameSession shown in Within)
+            shown.DrawLooks();
     }
+
+    /// <summary>
+    /// The games now shown within this one's picture, as a menu shows one: whoever plays one steps it in its own update, puts it
+    /// here while it is seen and takes it away after, so that its looks are drawn as this game's are and what goes wrong in them
+    /// goes the same way.
+    /// </summary>
+    public List<GameSession> Within { get; } = [];
 
     /// <summary>The pages of words on show that the look of a mod's style of the HUD draws (<see cref="Engine.Looks.HudStage.ForPage"/>), each while it is in the tree; none with the game's own styles.</summary>
     internal List<Engine.Looks.HudStage> PagesShown { get; } = [];
@@ -940,7 +966,12 @@ public sealed class GameSession
     {
         ModFailure? untold = _untold;
         _untold = null;
-        return untold is null ? null : Definition.CreateModFailureMode(untold);
+        if (untold is null)
+            return null;
+        // The others set aside with it are shown on their rows under MODS, and are not told of one by one.
+        _told.UnionWith(Mods.AllSetAside);
+        _told.Add(untold);
+        return Definition.CreateModFailureMode(untold);
     }
 
     /// <summary>Puts <paramref name="next"/> in control, with what it is laid over, and lets go of what it is not.</summary>

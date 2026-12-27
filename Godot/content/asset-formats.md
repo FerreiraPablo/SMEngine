@@ -146,8 +146,8 @@ Files only mods give: `decisions.json` (`DecisionAnswers`), `rules.json` (`Momen
 ## Mods
 
 A mod (#4860) is a folder of files that lie at the paths the assets tree's do, with its manifest, `mod.json`, at its
-top: `{ "id", "name", "author", "description", "source", "revision", "options", "tags", "previews", "requires", "conflicts", "api" }`
-(`ModManifestData`), all but the id and the name optional, and a name it does not know passed over: `requires` the mods it needs, by their ids; `conflicts` those it cannot be beside;
+top: `{ "id", "name", "author", "description", "source", "revision", "options", "settings", "tags", "previews", "requires", "conflicts", "api" }`
+(`ModManifestData`), all but the id and the name optional, and a name it does not know passed over: `settings` its options the game's settings show too, `{ option: tab }`; `requires` the mods it needs, by their ids; `conflicts` those it cannot be beside;
 `api` the version of what the game offers mods' code that its own is written for; `options` are the parts of it switched on their own,
 `{ "id", "name", "description", "on" }` each (`ModOptionData`), whose files lie in the mod's `options/<id>/`; `tags` the
 words it is found by; `previews` the paths in it of its preview pictures. The id is

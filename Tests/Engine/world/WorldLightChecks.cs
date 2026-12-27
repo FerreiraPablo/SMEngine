@@ -1,3 +1,4 @@
+using Engine.Core;
 using Engine.World;
 using Godot;
 
@@ -40,6 +41,39 @@ public sealed class WorldLightChecks
         finally
         {
             host.Free();
+        }
+    }
+
+    /// <summary>A game shown within another's picture has its lights to itself: neither's switch reaches the other's, those there already or those that come after.</summary>
+    [Check]
+    public void AGameShownWithinAnotherHasItsLightsToItself()
+    {
+        var outer = new GamePicture();
+        var inner = new GamePicture();
+        try
+        {
+            TestRunner.Stage.AddChild(outer);
+            var outers = new PointLight2D();
+            outer.AddChild(outers);
+            outer.AddChild(inner);
+            var about = new WorldLight(outer);
+            var within = new WorldLight(inner);
+            var inners = new PointLight2D();
+            inner.AddChild(inners);
+            Expect.Equal("1 1", $"{about.Lights.Count} {within.Lights.Count}");
+
+            about.Switch(Look.Lighting, false);
+            Expect.Equal("False True", $"{outers.Visible} {inners.Visible}", "the lights are switched off in the game about it");
+            var later = new PointLight2D();
+            inner.AddChild(later);
+            Expect.True(later.Visible, "a light that comes into the game within takes that game's switch");
+            about.Switch(Look.Lighting, true);
+            within.Switch(Look.Lighting, false);
+            Expect.Equal("True False False", $"{outers.Visible} {inners.Visible} {later.Visible}", "and in the game within");
+        }
+        finally
+        {
+            outer.Free();
         }
     }
 

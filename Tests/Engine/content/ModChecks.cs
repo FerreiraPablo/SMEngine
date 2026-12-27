@@ -525,4 +525,26 @@ public sealed class ModChecks
                 Directory.Delete(Folder, recursive: true);
         }
     }
+
+    /// <summary>A data file of a mod's that is no JSON is told of as that mod's, with the line it goes wrong on, whether or not the game has one there.</summary>
+    [Check]
+    public void AModsFileThatIsNoJsonIsToldOfAsTheMods()
+    {
+        using var assets = new TempAssets().With("things/known.json", """{ "one": 1 }""");
+        using var mod = new ModFolder().With("things/own.json", "{\n  \"one\": 1,\n");
+        ContentLibrary library = assets.Library;
+        library.LayOver([mod.Folder]);
+        try
+        {
+            library.Data<Engine.Values.ModOptionData>("things/own.json");
+        }
+        catch (ContentException failure)
+        {
+            Expect.Equal((Path.GetFullPath(mod.Folder), "things/own.json"), (failure.InMod?.Folder, failure.InMod?.File));
+            Expect.True(failure.InMod?.Line >= 2, $"line {failure.InMod?.Line}");
+            return;
+        }
+
+        throw new CheckFailedException("A file that is no JSON is read.");
+    }
 }

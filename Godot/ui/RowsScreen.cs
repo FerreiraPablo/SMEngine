@@ -136,6 +136,10 @@ public abstract partial class RowsScreen : GameMode
     /// <param name="row">The row the cursor stands on, the first being 0.</param>
     protected void ShowRows(MenuRows rows, int row) => Cursor.Show(rows, row);
 
+    /// <summary>Moves the cursor to <paramref name="row"/>, as the player's own move does: for a screen that works its rows itself (<see cref="BeforeRows"/>).</summary>
+    /// <param name="row">The row, the first being 0.</param>
+    protected void MoveTo(int row) => Cursor.MoveTo(row);
+
     /// <summary>Fades the screen out, and then goes on; nothing more is asked of the player meanwhile.</summary>
     /// <param name="then">Makes what follows, once the screen is black.</param>
     /// <exception cref="InvalidOperationException">The screen was laid out with nothing to fade by.</exception>

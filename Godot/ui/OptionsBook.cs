@@ -52,6 +52,9 @@ public sealed class OptionsBook(IOptionsLook look, Func<OptionsPage[]> make)
     /// <summary>Whether Start confirms as confirm does.</summary>
     public bool PauseConfirms { get; init; }
 
+    /// <summary>Which way a press at a pixel steps the setting there, 1 on or -1 back, where the look shows both ways; null for a press that steps on. Always on where this is not given.</summary>
+    public Func<Godot.Vector2I, int?> StepAt { get; init; } = static _ => null;
+
     /// <summary>Called as a page is shown, by its place, the pages made again and before the look lays it out; null for nothing.</summary>
     public Action<int>? Shown { get; init; }
 
@@ -121,14 +124,17 @@ public sealed class OptionsBook(IOptionsLook look, Func<OptionsPage[]> make)
     }
 
     /// <summary>
-    /// Goes back from the page shown to the one it was opened from, the cursor on the row that opened it, or on the row
-    /// whose change asked on it.
+    /// Goes back from the page shown to the one it was opened from, the cursor on the row that opened it, on the row
+    /// whose change asked on it, or, for a page no row opens, on the row it says (<see cref="OptionsPage.BackTo"/>).
     /// </summary>
+    /// <exception cref="InvalidOperationException">It is a first page, or no row of the page it goes back to opens it and it says none.</exception>
     public void Back()
     {
         OptionsPage shown = _pages[Page];
         int parent = Named(shown.Within ?? throw new InvalidOperationException("The first page has no page to go back to."));
-        int row = _askedFrom ?? Array.FindIndex(_pages[parent].Rows, row => row.Opens == shown.Name);
+        int opener = Array.FindIndex(_pages[parent].Rows, row => row.Opens == shown.Name);
+        int row = _askedFrom ?? shown.BackTo ?? (opener >= 0 ? opener
+            : throw new InvalidOperationException($"No row of the page \"{shown.Within}\" opens the page \"{shown.Name}\", which does not say what row it goes back to."));
         _askedFrom = null;
         Show(parent, row);
     }
@@ -170,7 +176,8 @@ public sealed class OptionsBook(IOptionsLook look, Func<OptionsPage[]> make)
 
         // The wheel down steps a setting as right does, up as left.
         bool confirm = taken || input.WasPressed(GameAction.Confirm) || (PauseConfirms && input.WasPressed(GameAction.Pause));
-        int by = confirm || input.WasAsked(GameAction.MenuRight) ? 1 : input.WasAsked(GameAction.MenuLeft) ? -1
+        int by = taken && shown[Row].Steps && input.Pointer.At is { } pressed && StepAt(pressed) is { } way ? way
+            : confirm || input.WasAsked(GameAction.MenuRight) ? 1 : input.WasAsked(GameAction.MenuLeft) ? -1
             : wheelSteps ? Math.Sign(input.Pointer.Wheel) : 0;
         if (by == 0)
             return Asked.Nothing;
@@ -245,7 +252,9 @@ public sealed class OptionsBook(IOptionsLook look, Func<OptionsPage[]> make)
 
     private bool Passes(OptionsRow row) => PassesReports && row.Reports;
 
-    private void MoveTo(int row)
+    /// <summary>Moves the cursor to <paramref name="row"/>, as the player moves it.</summary>
+    /// <param name="row">Which of the rows of the page shown, the first being 0.</param>
+    public void MoveTo(int row)
     {
         Row = row;
         Moved();

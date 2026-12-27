@@ -19,8 +19,13 @@ namespace Engine.Core;
 /// </remarks>
 public sealed partial class ReleaseCheck : ISessionService
 {
-    /// <summary>The page of the newer release, set once GitHub has answered; null until then, and for good where there is none.</summary>
-    private string? _newer;
+    /// <summary>The newer release, set once GitHub has answered; null until then, and for good where there is none.</summary>
+    private Release? _newer;
+
+    /// <summary>A full release.</summary>
+    /// <param name="Version">Its version, <c>X.Y.Z</c>.</param>
+    /// <param name="Page">Its page on GitHub.</param>
+    public readonly record struct Release(string Version, string Page);
 
     /// <summary>A check for the version the running game was built as; for a build with none, a game that names no repository, or a game whose releases something else installs, one that asks nothing.</summary>
     /// <param name="definition">The game, which names its repository and itself.</param>
@@ -36,18 +41,18 @@ public sealed partial class ReleaseCheck : ISessionService
         _ = Ask(running, GitHub.Of(definition, Godot.Engine.GetMainLoop() as SceneTree ?? throw new InvalidOperationException("The game runs in no scene tree to ask GitHub a frame at a time in.")));
     }
 
-    /// <summary>The page of the newest full release newer than the running game, once GitHub has said there is one; otherwise null.</summary>
-    public string? NewerRelease => _newer;
+    /// <summary>The newest full release newer than the running game, once GitHub has said there is one; otherwise null.</summary>
+    public Release? NewerRelease => _newer;
 
     /// <summary>
-    /// Of <paramref name="releases"/> (each a tag and its page), the page of the newest full release, one tagged
+    /// Of <paramref name="releases"/> (each a tag and its page), the newest full release, one tagged
     /// <c>vX.Y.Z</c> alone, that is newer than <paramref name="running"/>, a version <c>X.Y.Z</c> with or without a
     /// test part; null where there is none. A full release of the same <c>X.Y.Z</c> is newer than a test version of it.
     /// </summary>
     /// <param name="running">The version the running game was built as, with no "v" before it.</param>
     /// <param name="releases">In any order; one whose tag is no full version is passed over.</param>
     /// <exception cref="ArgumentException"><paramref name="running"/> is no version.</exception>
-    public static string? NewestNewer(string running, IEnumerable<(string Tag, string Page)> releases)
+    public static Release? NewestNewer(string running, IEnumerable<(string Tag, string Page)> releases)
     {
         ArgumentNullException.ThrowIfNull(releases);
         Match own = RunningVersion().Match(running);
@@ -67,7 +72,7 @@ public sealed partial class ReleaseCheck : ISessionService
                 newest = (core, page);
         }
 
-        return newest?.Page;
+        return newest is { } found ? new Release(found.Core.ToString(), found.Page) : null;
     }
 
     /// <summary>Asks GitHub for the releases and keeps the newer one's page; a failure is logged and leaves none.</summary>

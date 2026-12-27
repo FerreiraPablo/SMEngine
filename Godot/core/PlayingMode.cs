@@ -85,8 +85,24 @@ public partial class PlayingMode : GameMode, IRoomPlay
             _hud.Present(Session);
         }
 
-        ChangeRoom(_firstRoom, _firstEntry ?? new RoomEntry(_firstEntryPoint, PixelVelocity.Zero, Facing.Right));
+        if (ReadiesFirstRoom)
+            PrepareRoom(_firstRoom, _firstEntryPoint);
+        else
+            EnterFirstRoom();
     }
+
+    /// <summary>
+    /// Whether the first room is only begun to be made ready as play is entered, a step an update after
+    /// (<see cref="PrepareMore"/>), and entered once it is (<see cref="EnterFirstRoom"/>), in place of on the one update:
+    /// for play shown beside something else, which is not to stop for it. It is not unless a mode says so.
+    /// </summary>
+    protected virtual bool ReadiesFirstRoom => false;
+
+    /// <summary>Whether a step is left of making a room ready ahead.</summary>
+    protected bool HasMoreToPrepare => _prepared is { Room.HasMoreToPrepare: true };
+
+    /// <summary>Enters the first room.</summary>
+    protected void EnterFirstRoom() => ChangeRoom(_firstRoom, _firstEntry ?? new RoomEntry(_firstEntryPoint, PixelVelocity.Zero, Facing.Right));
 
     /// <summary>
     /// Begins making the room at <paramref name="scene"/>, to be arrived in at <paramref name="entryPoint"/>, ready ahead

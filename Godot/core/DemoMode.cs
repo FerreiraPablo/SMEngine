@@ -22,6 +22,9 @@ public abstract partial class DemoMode : PlayingMode
     /// <summary>The parts a demo goes through, in order.</summary>
     private enum Part
     {
+        /// <summary>The screen is black while its first room is made ready a step an update, for a demo that has it so (<see cref="PlayingMode.ReadiesFirstRoom"/>).</summary>
+        Readying,
+
         /// <summary>The screen is black while its room is made ready.</summary>
         Loading,
 
@@ -36,7 +39,7 @@ public abstract partial class DemoMode : PlayingMode
     }
 
     /// <summary>The part it is in now.</summary>
-    private Part _part;
+    private Part _part = Part.Loading;
 
     /// <summary>The updates left of the part it is in, but of its play.</summary>
     private int _left;
@@ -79,6 +82,19 @@ public abstract partial class DemoMode : PlayingMode
     /// <param name="next">What an update of its play handed over to, other than itself.</param>
     protected virtual bool StaysTheDemo(GameMode next) => false;
 
+    /// <summary>Whether it is one of a set, the next of which follows it (<see cref="DemoSchedule"/>); a demo shown on its own is not.</summary>
+    protected virtual bool IsOfASet => true;
+
+    /// <summary>Whether it is on screen: past what it is black for as it begins, and before it is as it ends.</summary>
+    public bool Shows => _part is Part.Playing or Part.Holding && _played > 1;
+
+    /// <summary>Whether its last picture is held, for no more than <paramref name="updates"/> more.</summary>
+    /// <param name="updates">The updates left, at most, before it goes from the screen.</param>
+    public bool IsLeftFor(int updates) => _part == Part.Holding && _left <= updates;
+
+    /// <summary>Ends it here, as if it had played out.</summary>
+    protected void EndHere() => Leave(cancelled: false);
+
     /// <summary>What follows the demo.</summary>
     /// <param name="cutShort">Whether a press, or play that led elsewhere, ended it, and not its own end.</param>
     /// <param name="next">Played out, the demo that follows it in its set; null after the last of a set, and when it was cut short.</param>
@@ -88,6 +104,8 @@ public abstract partial class DemoMode : PlayingMode
     protected override void Enter()
     {
         base.Enter();
+        if (ReadiesFirstRoom)
+            _part = Part.Readying;
 
         // The screen is black until its first update of play.
         Session.Darkness.Show(Session.Darkness.Levels);
@@ -98,6 +116,14 @@ public abstract partial class DemoMode : PlayingMode
     {
         switch (_part)
         {
+            case Part.Readying:
+                PrepareMore();
+                if (HasMoreToPrepare)
+                    return this;
+                EnterFirstRoom();
+                _part = Part.Loading;
+                return this;
+
             case Part.Loading:
                 if (_left == _loads)
                     SetUp();
@@ -139,7 +165,7 @@ public abstract partial class DemoMode : PlayingMode
                 // Until the last black update what follows is chosen; on the last it follows.
                 if (--_left > 0)
                 {
-                    if (!_cancelled)
+                    if (!_cancelled && IsOfASet)
                         _next = Session.Service<DemoSchedule>().AfterDemo();
                     return this;
                 }

@@ -52,6 +52,16 @@ public sealed class SaveFile
         Keep(FileOf(slot), data.Serialize());
     }
 
+    /// <summary>Writes a saved game to a slot as <see cref="Write(int, SaveData)"/> does, saved at <paramref name="at"/> in the player's own time.</summary>
+    /// <param name="slot">The slot's number, from 1.</param>
+    /// <param name="data">The saved game.</param>
+    /// <param name="at">When it was saved, as one brought back was before it was emptied.</param>
+    public void Write(int slot, SaveData data, DateTime at)
+    {
+        Write(slot, data);
+        File.SetLastWriteTime(FileOf(slot), at);
+    }
+
     /// <summary>Reads the saved game a slot holds.</summary>
     /// <param name="slot">The slot's number, from 1.</param>
     /// <exception cref="InvalidOperationException">The slot is empty.</exception>
@@ -73,10 +83,17 @@ public sealed class SaveFile
         }
     }
 
-    /// <summary>Copies one slot's saved game over another's.</summary>
+    /// <summary>When the game a slot holds was saved, in the player's own time.</summary>
+    /// <param name="slot">The slot's number, from 1, which must hold a saved game.</param>
+    public DateTime SavedAt(int slot) => File.GetLastWriteTime(FileOf(slot));
+
+    /// <summary>Copies one slot's saved game over another's, saved when it was.</summary>
     /// <param name="from">The number of the slot copied, from 1, which must hold a saved game.</param>
     /// <param name="to">The number of the slot written over, from 1.</param>
-    public void Copy(int from, int to) => Write(to, Read(from));
+    public void Copy(int from, int to)
+    {
+        Write(to, Read(from), SavedAt(from));
+    }
 
     /// <summary>Empties a slot. Emptying an empty slot changes nothing.</summary>
     /// <param name="slot">The slot's number, from 1.</param>

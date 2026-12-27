@@ -37,6 +37,9 @@ public sealed partial class RepositoryModData
     /// <summary>Its options (<see cref="ModManifestData.Options"/>); none for a mod that has none.</summary>
     public List<ModOptionData>? Options { get; set; }
 
+    /// <summary>Its options the game's settings show too (<see cref="ModManifestData.Settings"/>); none for a mod with none.</summary>
+    public Dictionary<string, string>? Settings { get; set; }
+
     /// <summary>Its tags (<see cref="ModManifestData.Tags"/>); none for a mod that gives none.</summary>
     public List<string>? Tags { get; set; }
 

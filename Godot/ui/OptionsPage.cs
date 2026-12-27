@@ -34,6 +34,15 @@ public sealed record OptionsRow(
     Func<float>? Level = null, string? Group = null, bool Leaves = false, Func<IReadOnlyList<string>>? Glyphs = null,
     string? HeldWhy = null, string? About = null)
 {
+    /// <summary>Asked whether the setting is other than a new player has it, for a row that can be put back; null for one that cannot.</summary>
+    public Func<bool>? Differs { get; init; }
+
+    /// <summary>Puts the setting back as a new player has it; null for a row that cannot be.</summary>
+    public Action? Restores { get; init; }
+
+    /// <summary>Whether what the setting does shows in the picture of the game, which a menu laid over it can then be lifted off to show.</summary>
+    public bool ShowsInRoom { get; init; }
+
     /// <summary>The mark after the name of a row that opens a page of its own, so that it reads as one: a glyph the game's fonts have for it.</summary>
     public const string OpensMark = ">";
 
@@ -57,7 +66,7 @@ public sealed record OptionsRow(
 /// the row the cursor stands on as it is opened, the first where it gives none; and where a list of its rows stands their
 /// names across, where they need more room than the look's own place leaves them; and
 /// whether it only tells the player something: it has no row to leave it by, and no press does anything on it but its own
-/// rows'.
+/// rows'; and the row going back from it comes to, where none opens it.
 /// </summary>
 /// <param name="Name">The name of its heading's words, the same in every language.</param>
 /// <param name="Heading">Those words in the player's language.</param>
@@ -72,10 +81,11 @@ public sealed record OptionsRow(
 /// <param name="OpensAt">Asked, as it is opened, for the row the cursor is on, from 0; null for the first.</param>
 /// <param name="Names">How far across a list stands its rows' names, in the standard screen's pixels; null for the look's own place.</param>
 /// <param name="OnlyTells">Whether it has no row to leave it by, and only its own rows do anything.</param>
+/// <param name="BackTo">The row of the page it goes back to that the cursor is then on, from 0, for a page that no row opens, as one a button does; null where a row opens it.</param>
 public sealed record OptionsPage(
     string Name, string Heading, OptionsRow[] Rows, string? Within = null, int? Values = null, bool Previews = false, string? Subheading = null,
     string? Notice = null, string? LeftBy = null, bool ValuesFollowNames = false, Func<int>? OpensAt = null,
-    int? Names = null, bool OnlyTells = false);
+    int? Names = null, bool OnlyTells = false, int? BackTo = null);
 
 /// <summary>
 /// The look a page of a menu of settings is drawn in: the menu decides what is on a page and what the player's presses do,

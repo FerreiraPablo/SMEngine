@@ -11,8 +11,8 @@ namespace Engine.World;
 /// own (the HUD, the menus) is not darkened. It holds too which of the experiment's looks are shown (<see
 /// cref="Shows"/>): each can be switched off on its own, and every effect of a kind reads its switch where it decides
 /// whether to show. The lights cast onto the room and what casts their shadows are every light and every occluder in
-/// the game, so it switches those itself, as each comes into the game and whenever their look is switched; and keeps
-/// them, for its fields (<see cref="Fields"/>, #4892), where the lights are added up once a frame for the room's rock
+/// the game, so it switches those itself, as each comes into the game and whenever their look is switched, but for those
+/// drawn into another game's picture (<see cref="Core.GamePicture"/>), which are that game's; and keeps them, for its fields (<see cref="Fields"/>, #4892), where the lights are added up once a frame for the room's rock
 /// and its air to read: every light in the game (<see cref="Lights"/>), and the outlines of everything that casts
 /// shadows (<see cref="Casting"/>), told by what makes each occluder. It holds whether flashes are softened (<see
 /// cref="SoftensFlashes"/>), which every light that flashes reads. Presentation alone: nothing of play reads it.
@@ -81,7 +81,7 @@ public sealed class WorldLight
             return;
         _watching = true;
         SceneTree tree = _host.GetTree();
-        Keep(tree.Root);
+        Keep(Top());
         tree.NodeAdded += Joined;
         tree.NodeRemoved += Gone;
         // A session ended takes its switches with it, and keeps no light.
@@ -148,8 +148,26 @@ public sealed class WorldLight
     {
         if (node is Light2D light && light.IsInsideTree())
             _lights.Add(light);
-        foreach (Node child in node.GetChildren(includeInternal: true))
+        foreach (Node child in Beneath(node))
             Keep(child);
+    }
+
+    /// <summary>What is directly under <paramref name="node"/>, but for the picture of a game shown within this one.</summary>
+    private static IEnumerable<Node> Beneath(Node node) => node.GetChildren(includeInternal: true).Where(static child => child is not Core.GamePicture);
+
+    /// <summary>What everything of this game stands under: the picture it is drawn into, or the whole tree for a host in none.</summary>
+    private Node Top() => PictureOf(_host) ?? (Node)_host.GetTree().Root;
+
+    /// <summary>The picture <paramref name="node"/> is drawn into, or is, that of the game it is of; none outside every game's.</summary>
+    private static Core.GamePicture? PictureOf(Node node)
+    {
+        for (Node? at = node; at is not null; at = at.GetParent())
+        {
+            if (at is Core.GamePicture picture)
+                return picture;
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -160,6 +178,8 @@ public sealed class WorldLight
     /// <param name="node">Anything added to the tree; what is neither a light nor an occluder is passed over.</param>
     private void Joined(Node node)
     {
+        if (node is not (Light2D or LightOccluder2D) || PictureOf(node) != PictureOf(_host))
+            return;
         if (node is Light2D light)
             _lights.Add(light);
         else if (node is LightOccluder2D and not Actors.Components.BlocksLight && node.GetParent() is not TerrainShadows)
@@ -194,7 +214,7 @@ public sealed class WorldLight
     private void SwitchAll(Node node)
     {
         Switched(node);
-        foreach (Node child in node.GetChildren(includeInternal: true))
+        foreach (Node child in Beneath(node))
             SwitchAll(child);
     }
 
@@ -324,7 +344,7 @@ public sealed class WorldLight
         else
             _off.Add(look);
         if (look == Look.Lighting && _host.IsInsideTree())
-            SwitchAll(_host.GetTree().Root);
+            SwitchAll(Top());
         Show();
     }
 
@@ -344,7 +364,7 @@ public sealed class WorldLight
                 return;
             _looksHeldOff = value;
             if (_host.IsInsideTree())
-                SwitchAll(_host.GetTree().Root);
+                SwitchAll(Top());
             Show();
         }
     }

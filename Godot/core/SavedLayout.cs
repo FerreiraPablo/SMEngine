@@ -79,9 +79,32 @@ public sealed partial class SavedLayout
     public WorldLayout Restore(WorldIndex index)
     {
         ArgumentNullException.ThrowIfNull(index);
-        return index.Laid(
+        Parts kept = Read();
+        return index.Laid(kept.Leads, Items, kept.Places, kept.Joined, kept.Shapes, kept.Heads, kept.Clamps, kept.Objectives, Added);
+    }
+
+    /// <summary>
+    /// Whether the layout kept here fits the world <paramref name="index"/> gives, and so can be made of it (<see cref="Restore"/>):
+    /// not where the world has gained or lost a room since, as with a mod switched.
+    /// </summary>
+    /// <param name="index">The world as the game's rooms give it now.</param>
+    /// <exception cref="InvalidDataException">Something of it is not written as such.</exception>
+    public bool Fits(WorldIndex index)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        Parts kept = Read();
+        return index.MistakesOf(kept.Leads, Items, kept.Places, kept.Joined, kept.Shapes, kept.Heads, kept.Clamps, kept.Objectives).Count == 0;
+    }
+
+    /// <summary>The layout's parts, read from how a save writes them.</summary>
+    private sealed record Parts(
+        IReadOnlyDictionary<ExitRef, ExitRef?> Leads, IReadOnlyDictionary<string, RoomPlace> Places, IReadOnlyDictionary<string, Godot.Vector2I> Joined,
+        IReadOnlyDictionary<string, IReadOnlyList<Godot.Vector2I>> Shapes, IReadOnlyDictionary<ExitRef, ExitHead> Heads,
+        IReadOnlyDictionary<ExitRef, ArrivalClamp> Clamps, IReadOnlyList<LayoutObjective> Objectives);
+
+    /// <summary>Reads the layout's parts.</summary>
+    private Parts Read() => new(
             Exits.ToDictionary(lead => ExitRef.Read(lead.Key), lead => lead.Value.Length == 0 ? (ExitRef?)null : ExitRef.Read(lead.Value)),
-            Items,
             Places.ToDictionary(place => place.Key, place => RoomPlace.Read(place.Value)),
             (Joined ?? []).ToDictionary(joined => joined.Key, joined => ReadJoined(joined.Key, joined.Value)),
             (Shapes ?? []).ToDictionary(shape => shape.Key, shape => RoomCells.Read(shape.Value)),
@@ -89,9 +112,7 @@ public sealed partial class SavedLayout
                 .Concat((SceneHeads ?? []).Select(head => (head.Key, Head: ExitHead.Read(head.Value, sceneHolds: true))))
                 .ToDictionary(head => ExitRef.Read(head.Key), head => head.Head),
             (Clamps ?? []).ToDictionary(clamp => ExitRef.Read(clamp.Key), clamp => ArrivalClamp.Read(clamp.Value)),
-            [.. (Objectives ?? []).Select(objective => new LayoutObjective(objective.Done, objective.Words, objective.Kind, objective.Room, RoomCells.Read(objective.Cells)))],
-            Added);
-    }
+            [.. (Objectives ?? []).Select(objective => new LayoutObjective(objective.Done, objective.Words, objective.Kind, objective.Room, RoomCells.Read(objective.Cells)))]);
 
     /// <summary><paramref name="heads"/> as a save writes them; null for none.</summary>
     /// <param name="heads">What stands at each exit, by the exit.</param>
