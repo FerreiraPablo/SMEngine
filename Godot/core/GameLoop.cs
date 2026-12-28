@@ -39,6 +39,12 @@ public partial class GameLoop : Node
     /// </summary>
     private bool _setsWindow;
 
+    /// <summary>
+    /// Whether the system may fill the screen with the window by itself, as macOS does by its green button: it does so
+    /// with a window that can be sized. FULL SCREEN then follows the window (<see cref="FollowWindow"/>).
+    /// </summary>
+    private bool _followsWindow;
+
     /// <summary>The window the loop last set, its size and whether it fills the screen; null until it first sets one.</summary>
     private (Vector2I Size, bool FullScreen)? _windowSet;
 
@@ -284,6 +290,11 @@ public partial class GameLoop : Node
         GetTree().PhysicsInterpolation = definition.ShowsFinely;
         FitToWindow();
         _setsWindow = WindowIsSettable;
+        Window window = GetWindow();
+        _followsWindow = _setsWindow && !window.Unresizable;
+        // The picture is never smaller than the standard screen, so a window sized by hand is not either.
+        if (_followsWindow)
+            window.MinSize = GameSession.StandardScreen;
         SetWindow();
     }
 
@@ -314,12 +325,27 @@ public partial class GameLoop : Node
         ScreenAsked(ref asked);
         (Vector2I size, int scale) = asked
             ?? (window.Mode == Window.ModeEnum.Fullscreen && _windowSet is { FullScreen: true } set
-                ? (ScreenFor(set.Size, standard), ScaleFor(window.Size, ScreenFor(set.Size, standard)))
+                ? FilledFor(set.Size, DisplayServer.ScreenGetSize(DisplayServer.WindowGetCurrentScreen()), window.Size, standard)
                 : (ScreenFor(window.Size, standard), ScaleFor(window.Size, standard)));
         window.ContentScaleSize = size;
         Session.Shown.Resize(size);
         ScreenFitted(size);
         Picture.Fit(size, scale, Session.Shown.Margin);
+    }
+
+    /// <summary>
+    /// The picture, in the game's pixels, and its whole scale while the game fills the screen at its asking. A game that
+    /// asks for the whole screen is given the whole window, which may be the smaller: macOS keeps the strip beside a
+    /// camera notch from it. One that asks for less is shown that, at the largest whole scale the window holds.
+    /// </summary>
+    /// <param name="asked">The size the game asks for, in the screen's pixels.</param>
+    /// <param name="screen">The screen's size, in its pixels.</param>
+    /// <param name="window">The size of the window filling it, in its pixels.</param>
+    /// <param name="standard">The standard screen's size, in the game's pixels.</param>
+    public static (Vector2I Size, int Scale) FilledFor(Vector2I asked, Vector2I screen, Vector2I window, Vector2I standard)
+    {
+        Vector2I size = ScreenFor(asked == screen ? window : asked, standard);
+        return (size, ScaleFor(window, size));
     }
 
     /// <summary>
@@ -356,6 +382,7 @@ public partial class GameLoop : Node
             ulong began = Time.GetTicksUsec();
             Step();
             ulong taken = Time.GetTicksUsec() - began;
+            FollowWindow();
             SetWindow();
             if (_choosesRenderer)
                 SetRenderer(Session.Definition, Session.Configuration);
@@ -384,6 +411,17 @@ public partial class GameLoop : Node
         {
             Fail(exception);
         }
+    }
+
+    /// <summary>
+    /// Switches the game's FULL SCREEN when the system has filled the screen with the window, or stopped, without the
+    /// game asking: what the game asks then agrees with the window, in its shape and its menu alike. Asked each update,
+    /// as macOS tells of the window's new size before its mode has changed.
+    /// </summary>
+    private void FollowWindow()
+    {
+        if (_followsWindow && _windowSet is { } set && (GetWindow().Mode == Window.ModeEnum.Fullscreen) != set.FullScreen)
+            Session.Definition.SwitchFullScreen(Session);
     }
 
     /// <summary>

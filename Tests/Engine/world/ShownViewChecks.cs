@@ -624,6 +624,21 @@ public sealed class ShownViewChecks
         Expect.Equal(new PixelRect(-72, 0, 400, 224), shown.RectOf(camera));
     }
 
+    /// <summary>
+    /// A game that asks for the whole screen is laid out for the window that fills it, where the system keeps some of the screen
+    /// from it, as macOS does the strip beside a camera notch: at the window's own scale, and not the next below. One that asks
+    /// for less is shown that, at the largest whole scale the window holds.
+    /// </summary>
+    [Check]
+    public void AFullScreenFitsTheWindowWhereThatIsSmallerThanTheScreen()
+    {
+        Vector2I screen = new(3420, 2214), window = new(3420, 2146);
+        Expect.Equal((GameLoop.ScreenFor(window, Standard), 9), GameLoop.FilledFor(screen, screen, window, Standard));
+        Expect.Equal((GameLoop.ScreenFor(screen, Standard), 9), GameLoop.FilledFor(screen, screen, screen, Standard));
+        Vector2I asked = new(2560, 2214);
+        Expect.Equal((GameLoop.ScreenFor(asked, Standard), 8), GameLoop.FilledFor(asked, screen, window, Standard));
+    }
+
     /// <summary>A window's screen is its size over the largest whole scale the standard screen fits at, wide, tall or exact, and the standard screen in a window smaller than it.</summary>
     [Check]
     public void TheWindowShowsTheStandardScreenWholeAndEachSideAsFarAsItReachesAtTheScale()
