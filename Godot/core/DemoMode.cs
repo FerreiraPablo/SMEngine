@@ -82,6 +82,9 @@ public abstract partial class DemoMode : PlayingMode
     /// <param name="next">What an update of its play handed over to, other than itself.</param>
     protected virtual bool StaysTheDemo(GameMode next) => false;
 
+    /// <summary>The control scheme whose inputs its recording holds, which answers and settles them: the game's first, unless the game says it is another's.</summary>
+    protected virtual Engine.Input.ControlScheme RecordedIn => Session.Definition.FirstScheme(Session);
+
     /// <summary>Whether it is one of a set, the next of which follows it (<see cref="DemoSchedule"/>); a demo shown on its own is not.</summary>
     protected virtual bool IsOfASet => true;
 
@@ -135,7 +138,7 @@ public abstract partial class DemoMode : PlayingMode
                 if (_played == 0)
                     Session.Darkness.Show(0);
                 _played++;
-                GameMode next = base.Step(Session.Schemes.IntentsOfRecorded(_recording.Next()));
+                GameMode next = base.Step(Session.Schemes.IntentsOfRecorded(_recording.Next(), RecordedIn));
 
                 // Nothing a demo leads to is followed but what the game says is still the demo.
                 if (!ReferenceEquals(next, this) && !StaysTheDemo(next))

@@ -76,7 +76,12 @@ public sealed class ControlSchemes(GameSession session)
     /// scheme: that scheme answers it, whichever the player has chosen, and settles its commands. Called once an update.
     /// </summary>
     /// <param name="recorded">What the recording holds and presses on the update (<see cref="RecordedInputSource.Next"/>).</param>
-    public GameInput IntentsOfRecorded(InputSample recorded) => IntentsOf(recorded, session.Definition.FirstScheme(session));
+    public GameInput IntentsOfRecorded(InputSample recorded) => IntentsOfRecorded(recorded, session.Definition.FirstScheme(session));
+
+    /// <summary>What the player wants in an update that a recording of the inputs of <paramref name="scheme"/> plays for them: that scheme answers it and settles its commands. Called once an update.</summary>
+    /// <param name="recorded">What the recording holds and presses on the update (<see cref="RecordedInputSource.Next"/>).</param>
+    /// <param name="scheme">The scheme whose inputs the recording names.</param>
+    public GameInput IntentsOfRecorded(InputSample recorded, ControlScheme scheme) => IntentsOf(recorded, scheme);
 
     /// <summary>What is wanted in an update by what was done in it, as <paramref name="play"/> and the menus' scheme answer.</summary>
     /// <param name="sample">The schemes' inputs that are down and those newly pressed, the pointer, the fingers and how far the inputs on sticks are pushed.</param>

@@ -31,6 +31,18 @@ public abstract class InstalledSchemes : ISessionService
     /// <summary>The mod's scheme the touch screen goes by; null while it goes by one of the game's own.</summary>
     private ScriptedTouchScheme? _touch;
 
+    /// <summary>Whether a scheme a mod gives is gone by whatever the player has chosen: in a game that shows what the mod does.</summary>
+    public bool ShowsMods { get; set; }
+
+    /// <summary>The name of the mod's scheme for <paramref name="what"/> that is shown whatever the player has chosen (<see cref="ShowsMods"/>); null where none is.</summary>
+    /// <param name="session">The game, by the mods laid.</param>
+    /// <param name="what">The player's buttons or the touch screen.</param>
+    public string? Shown(GameSession session, SchemeFor what)
+    {
+        Read(session);
+        return ShowsMods ? _ofMods.Where(scheme => scheme.For == what).Select(scheme => scheme.Name).FirstOrDefault() : null;
+    }
+
     /// <summary>The scheme the player's buttons go by now.</summary>
     /// <param name="session">The game, by the player's choice and its content.</param>
     public abstract ControlScheme Play(GameSession session);
@@ -109,12 +121,13 @@ public abstract class InstalledSchemes : ISessionService
             .. _ofMods.Where(scheme => scheme.For == what).Select(scheme => (scheme.Name, session.Text.Find(scheme.Words) ?? scheme.Words))];
     }
 
-    /// <summary>The name of the scheme for <paramref name="what"/> the player has chosen and can play with: the game's own it falls to where the one chosen is not there.</summary>
+    /// <summary>The name of the scheme for <paramref name="what"/> the player has chosen and can play with: the game's own it falls to where the one chosen is not there, and a mod's that is shown before either (<see cref="Shown"/>).</summary>
     /// <param name="session">The game, by the player's settings and the mods laid.</param>
     /// <param name="what">The player's buttons or the touch screen.</param>
     public string Chosen(GameSession session, SchemeFor what)
     {
-        Read(session);
+        if (Shown(session, what) is { } shown)
+            return shown;
         string written = Written(session, what);
         if (IsOwn(written))
             return written;
