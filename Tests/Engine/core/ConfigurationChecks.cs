@@ -7,7 +7,7 @@ namespace Engine.Tests.Core;
 
 /// <summary>
 /// Checks of the player's configuration (#5253): a group of settings read as its section, each setting its default where
-/// none is held; written with only what it changes; a value that cannot be one of its setting's said so; a group read
+/// none is held; written with only what it changes; a value that cannot be one of its setting's passed over; a group read
 /// kept until a value is set; the names kept before moved once; and the configuration kept with the options, which
 /// neither beginning a game nor loading one changes.
 /// </summary>
@@ -107,23 +107,17 @@ public sealed class ConfigurationChecks
         Expect.False(values.ContainsKey("Sample:Places:x"), "a value taken from a dictionary is taken from the configuration");
     }
 
-    /// <summary>A flag, a number and a choice given as some other word are each an error that names the setting, and not its default.</summary>
+    /// <summary>A flag, a number and a choice given as some other word are each taken away and told of, the setting its default, and the others of the group as they are held.</summary>
     [Check]
-    public void AValueThatCannotBeReadSaysSo()
+    public void AValueThatCannotBeReadIsPassedOver()
     {
-        foreach ((string key, string value) in new[] { ("Sample:Flag", "maybe"), ("Sample:Number", "seven"), ("Sample:Shade", "Grey") })
+        foreach ((string key, string value, string used) in new[] { ("Sample:Flag", "maybe", "true"), ("Sample:Number", "seven", "0"), ("Sample:Shade", "Grey", "Light") })
         {
-            try
-            {
-                _ = Root(new() { [key] = value }).Get<Sample>();
-            }
-            catch (InvalidDataException wrong)
-            {
-                Expect.True(wrong.Message.Contains(key, StringComparison.Ordinal), wrong.Message);
-                continue;
-            }
-
-            throw new CheckFailedException($"\"{value}\" is read as {key}");
+            var values = new Dictionary<string, string> { [key] = value, ["Sample:Text"] = "kept" };
+            ConfigurationRoot configuration = Root(values);
+            Expect.Equal(new Sample { Text = "kept" } with { Places = configuration.Get<Sample>().Places }, configuration.Get<Sample>(), $"with {key} \"{value}\"");
+            Expect.Equal(new PassedOverSetting(key, value, used), configuration.PassedOver.Single());
+            Expect.False(values.ContainsKey(key), $"{key} is no longer held");
         }
     }
 

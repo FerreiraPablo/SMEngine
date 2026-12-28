@@ -15,6 +15,12 @@ public static class ConfigurationPath
     public static string GetSectionKey(string path) => path[(path.LastIndexOf(':') + 1)..];
 }
 
+/// <summary>A value the configuration held that its setting cannot be, which was taken away.</summary>
+/// <param name="Path">The setting's path.</param>
+/// <param name="Value">The value as it was held.</param>
+/// <param name="Used">What the setting is instead, its default, as the configuration would hold it; null for none.</param>
+public sealed record PassedOverSetting(string Path, string Value, string? Used);
+
 /// <summary>
 /// The configuration the player keeps (<see cref="Core.Options.Settings"/>): its values by their paths, read and written
 /// where they are kept, so that what is set is saved with the options. What is read as a group of settings is kept until a
@@ -27,6 +33,23 @@ public sealed class ConfigurationRoot : IConfiguration
 
     /// <summary>The groups of settings read since a value was last set, by their class.</summary>
     private readonly Dictionary<Type, object> _bound = [];
+
+    /// <summary>The values passed over so far, as <see cref="PassedOver"/> gives them.</summary>
+    private readonly List<PassedOverSetting> _passedOver = [];
+
+    /// <summary>
+    /// The values held that their settings could not be, in the order they were read, each taken away as it was: a value is
+    /// found out as its group of settings is first read.
+    /// </summary>
+    public IReadOnlyList<PassedOverSetting> PassedOver => _passedOver;
+
+    /// <summary>What <see cref="PassedOver"/> gives, and none of it from then on: for telling the player once.</summary>
+    internal IReadOnlyList<PassedOverSetting> TakePassedOver()
+    {
+        PassedOverSetting[] taken = [.. _passedOver];
+        _passedOver.Clear();
+        return taken;
+    }
 
     /// <summary>
     /// The configuration <paramref name="values"/> keeps. A value kept as it was before the configuration was (its key
@@ -86,6 +109,18 @@ public sealed class ConfigurationRoot : IConfiguration
             .ToList();
     }
 
+    /// <summary>Takes the value at <paramref name="path"/> away, as one its setting cannot be, and logs it.</summary>
+    /// <param name="path">The setting's path from the root.</param>
+    /// <param name="used">What the setting is instead; null for none.</param>
+    /// <param name="why">What is wrong with the value.</param>
+    internal void PassOver(string path, string? used, InvalidDataException why)
+    {
+        string value = this[path] ?? throw new ArgumentException($"No value is held at \"{path}\".", nameof(path));
+        Godot.GD.PrintErr($"{why.Message} It is passed over, and the setting is {used ?? "not set"}.");
+        _passedOver.Add(new PassedOverSetting(path, value, used));
+        this[path] = null;
+    }
+
     /// <summary>The group of type <typeparamref name="T"/> as last read since a value was set; null where it has not been.</summary>
     /// <typeparam name="T">The group's class, which it is kept by.</typeparam>
     internal T? Kept<T>()
@@ -132,4 +167,7 @@ internal sealed class ConfigurationSection(ConfigurationRoot root, string path) 
 
     /// <inheritdoc/>
     public IEnumerable<IConfigurationSection> GetChildren() => root.ChildrenOf(path);
+
+    /// <inheritdoc/>
+    public void PassOver(string key, string? used, InvalidDataException why) => root.PassOver(ConfigurationPath.Combine(path, key), used, why);
 }

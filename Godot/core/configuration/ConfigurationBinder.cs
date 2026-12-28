@@ -8,7 +8,8 @@ namespace Engine.Configuration;
 /// The typed ways a configuration is read and written (#5253). A group of settings is a record whose properties are the
 /// settings, each with its default as its initial value; it is the section named for its class, read whole
 /// (<see cref="Get{T}(IConfiguration)"/>) and written whole (<see cref="Set{T}(IConfiguration, T)"/>), a value taking its
-/// default where the configuration holds none. A value is written as text: true or false, a whole or other number as
+/// default where the configuration holds none, and where it holds one the setting cannot be, which is passed over
+/// (<see cref="IConfigurationSection.PassOver"/>): the player's file may hold anything. A value is written as text: true or false, a whole or other number as
 /// written without regard to culture, a choice by its name, and a dictionary as the values beneath its section by their
 /// paths from it. A value alone is read with <see cref="GetValue{T}(IConfiguration, string, T)"/>.
 /// </summary>
@@ -23,7 +24,6 @@ public static class ConfigurationBinder
     /// <summary>The group of settings of type <typeparamref name="T"/>: the section named as its class (or as the group it is made from), bound as it.</summary>
     /// <typeparam name="T">The group's record, each of its public properties that is set a setting.</typeparam>
     /// <param name="configuration">The configuration; read from its root, a group is kept until a value is set.</param>
-    /// <exception cref="InvalidDataException">A value held is not one its setting can be.</exception>
     public static T Get<[DynamicallyAccessedMembers(Bindable)] T>(this IConfiguration configuration)
         where T : class, new()
     {
@@ -92,10 +92,9 @@ public static class ConfigurationBinder
         return configuration[key] is { } text ? (T)Read(typeof(T), text, key)! : defaultValue;
     }
 
-    /// <summary>The group of settings <paramref name="section"/> holds, each setting it does not hold left at its default.</summary>
+    /// <summary>The group of settings <paramref name="section"/> holds, each setting it does not hold, or holds a value of that it cannot be, left at its default.</summary>
     /// <typeparam name="T">The group's record.</typeparam>
     /// <param name="section">The section named for the group's class.</param>
-    /// <exception cref="InvalidDataException">A value held is not one its setting can be.</exception>
     private static T Bind<[DynamicallyAccessedMembers(Bindable)] T>(IConfigurationSection section)
         where T : class, new()
     {
@@ -112,8 +111,16 @@ public static class ConfigurationBinder
                 continue;
             }
 
-            if (section[property.Name] is { } text)
+            if (section[property.Name] is not { } text)
+                continue;
+            try
+            {
                 Give(group, property, Read(property.PropertyType, text, ConfigurationPath.Combine(section.Path, property.Name)));
+            }
+            catch (InvalidDataException wrong)
+            {
+                section.PassOver(property.Name, Written(property.GetValue(group)), wrong);
+            }
         }
 
         return group;

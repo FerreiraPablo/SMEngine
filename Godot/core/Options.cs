@@ -47,6 +47,18 @@ public sealed partial class Options
     public Configuration.IConfiguration ConfigurationOf(Func<string, string, (string Key, string Value)?> formerly) =>
         Configured ??= new Configuration.ConfigurationRoot(Settings, formerly);
 
+    /// <summary>
+    /// The settings the file held values of that they cannot be, each of which has its default instead, for the player to
+    /// be told of: each is given once. None where the configuration has not been made.
+    /// </summary>
+    public IReadOnlyList<Configuration.PassedOverSetting> TakePassedOver()
+    {
+        if (Configured is not { } configuration)
+            return [];
+        Configuration.ConfiguredSettings.ReadAll(configuration);
+        return configuration.TakePassedOver();
+    }
+
     /// <summary>The settings as the file keeps them: missing from a file older than v1.2.0.</summary>
     [JsonName("Settings")]
     private Dictionary<string, string>? KeptSettings { get; set; }
