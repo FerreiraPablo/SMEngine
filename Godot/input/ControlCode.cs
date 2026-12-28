@@ -171,7 +171,7 @@ public abstract class ControlCode
     protected abstract IEnumerable<(string Name, ModValue Value)> Told(SchemeSituation situation);
 
     /// <summary>
-    /// What code is given of any player: their state, by its class's name without "State", in words ("spin_jumping"; ""
+    /// What code is given of any player: their state, by its name without "State", a mod's code laid over it or not, in words ("spin_jumping"; ""
     /// with no one in play), their form, the way they aim and the way they face, whether they are on the ground and
     /// whether they are in another's hands.
     /// </summary>
@@ -181,7 +181,7 @@ public abstract class ControlCode
         ArgumentNullException.ThrowIfNull(situation);
         return
         [
-            ("state", ModValue.Of(situation.State is { } state ? Words(state.GetType().Name.EndsWith("State", StringComparison.Ordinal) ? state.GetType().Name[..^"State".Length] : state.GetType().Name) : "")),
+            ("state", ModValue.Of(situation.State is { } state ? Words(state.Name.EndsWith("State", StringComparison.Ordinal) ? state.Name[..^"State".Length] : state.Name) : "")),
             ("form", ModValue.Of(situation.Form)),
             ("aim", ModValue.Of(Words(situation.Aim.ToString()))),
             ("facing", ModValue.Of(Words(situation.Facing.ToString()))),
