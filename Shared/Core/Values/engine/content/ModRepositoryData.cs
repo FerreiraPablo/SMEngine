@@ -48,6 +48,14 @@ public sealed partial class RepositoryModData
     /// a mod that gives none.
     /// </summary>
     public List<string>? Previews { get; set; }
+
+    /// <summary>
+    /// The files of its <c>Release</c> folder, each by its path there, with its size in bytes, which its download is measured
+    /// against. None for a repository that does not list them, whose folder the game asks GitHub's API for: that answers only
+    /// so many requests an hour (#5820). The project's own are written as its mods are published
+    /// (<c>.github/workflows/tools/public-sync.py</c>).
+    /// </summary>
+    public Dictionary<string, long>? Files { get; set; }
 }
 
 /// <summary>

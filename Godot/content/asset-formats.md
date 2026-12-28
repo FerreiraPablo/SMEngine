@@ -156,7 +156,8 @@ the GitHub repository, `owner/repository`, whose `Mods` folder holds it, and `re
 installed. A mod has no version. A mod imported is a zip of that
 folder, its manifest at the top of the zip or of its one folder. A GitHub repository holds its mods in a folder `Mods`
 at its top: its list of them, `Mods/mods.json`, is `{ "mods": { id: { "name", "author", "description", "revision", "options",
-"tags", "previews" } } }` (`ModRepositoryData`), and a mod's files are in `Mods/<id>/Release/`, with no manifest of their own but
+"tags", "previews", "files" } } }` (`ModRepositoryData`), `files` each file of the mod by its path in `Release` with its size in
+bytes, `{ path: size }`, by which it is installed with no request of GitHub's API, or left out, and the API is asked; and a mod's files are in `Mods/<id>/Release/`, with no manifest of their own but
 what the mod needs, if it needs anything, in `needs.json` (`ModNeedsData`): installing one writes its manifest from the
 list, its source the repository and its revision the list's: a count raised by one whenever a file of its `Release`
 folder changes (`.github/workflows/mod-revisions.yml`), an update where it is later than the one installed. A mod installed lies

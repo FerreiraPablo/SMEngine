@@ -77,7 +77,7 @@ public static class ModRepository
         {
             try
             {
-                offered.Add(new RepositoryMod(commit.Commit.Tree.Sha, commit.Sha, Described(id, mod, repository)));
+                offered.Add(new RepositoryMod(commit.Commit.Tree.Sha, commit.Sha, Described(id, mod, repository)) { Files = mod.Files });
             }
             catch (InvalidDataException wrong)
             {
@@ -131,31 +131,29 @@ public static class ModRepository
     {
         ArgumentNullException.ThrowIfNull(mod);
         ArgumentNullException.ThrowIfNull(progress);
-        (string within, Engine.Values.GitHubTreeData folder) = await ReleaseFolder(mod, github, cancel);
-        return await FilesOf(mod, within, folder, github, progress, cancel);
+        IReadOnlyDictionary<string, long> files = await ReleaseFiles(mod, github, cancel);
+        return await FilesOf(mod, files, github, progress, cancel);
     }
 
     /// <summary>How many files are downloaded at once.</summary>
     private const int AtOnce = 8;
 
-    private static async Task<IReadOnlyList<(string Path, byte[] Bytes)>> FilesOf(RepositoryMod mod, string within, Engine.Values.GitHubTreeData folder, GitHub github, IProgress<double> progress, CancellationToken cancel)
+    private static async Task<IReadOnlyList<(string Path, byte[] Bytes)>> FilesOf(RepositoryMod mod, IReadOnlyDictionary<string, long> files, GitHub github, IProgress<double> progress, CancellationToken cancel)
     {
         string repository = mod.Repository;
-        if (folder.Tree.FirstOrDefault(entry => entry.Type == "commit") is { } submodule)
-            throw new InvalidDataException($"{repository}'s {within}/{submodule.Path} is a submodule, which a mod cannot hold.");
-        if (folder.Tree.Any(entry => entry.Path == InstalledMods.ManifestFile))
+        string within = WithinOf(mod);
+        if (files.ContainsKey(InstalledMods.ManifestFile))
             throw new InvalidDataException($"{repository}'s {within} holds a {InstalledMods.ManifestFile}; a repository's mod is described by its {Folder}/{Manifest}.");
-        Engine.Values.GitHubTreeEntryData[] blobs = [.. folder.Tree.Where(entry => entry.Type == "blob")];
-        long total = blobs.Sum(file => file.Size ?? throw new InvalidDataException($"GitHub gave {repository}'s {within}/{file.Path} no size."));
+        long total = files.Values.Sum();
         long downloaded = 0;
         progress.Report(0);
 
         // Several at once, as each is a request of its own and most are small; the first that fails gives up the rest.
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         using var room = new SemaphoreSlim(AtOnce);
-        async Task<(string Path, byte[] Bytes)> One(Engine.Values.GitHubTreeEntryData file)
+        async Task<(string Path, byte[] Bytes)> One(string file)
         {
-            string path = $"{within}/{file.Path}";
+            string path = $"{within}/{file}";
             await room.WaitAsync(stop.Token);
             try
             {
@@ -165,7 +163,7 @@ public static class ModRepository
                     progress.Report(total == 0 ? 0 : Math.Min(1, (double)downloaded / total));
                 }, stop.Token);
                 RefusePointer(bytes, path);
-                return (file.Path, bytes);
+                return (file, bytes);
             }
             catch
             {
@@ -178,7 +176,7 @@ public static class ModRepository
             }
         }
 
-        return await Task.WhenAll(blobs.Select(One));
+        return await Task.WhenAll(files.Keys.Select(One));
     }
 
     /// <summary>
@@ -262,12 +260,13 @@ public static class ModRepository
         IReadOnlyList<string> previews = mod.Manifest.Previews ?? [];
         if (previews.Count == 0)
             return [];
-        (string within, Engine.Values.GitHubTreeData folder) = await ReleaseFolder(mod, github, cancel);
+        string within = WithinOf(mod);
+        IReadOnlyDictionary<string, long> files = await ReleaseFiles(mod, github, cancel);
         var pictures = new List<Image>();
         foreach (string preview in previews)
         {
-            Engine.Values.GitHubTreeEntryData file = folder.Tree.FirstOrDefault(entry => entry.Path == preview && entry.Type == "blob")
-                ?? throw new InvalidDataException($"{mod.Repository}'s {within} has no {preview}, which its {Folder}/{Manifest} names as a preview.");
+            if (!files.ContainsKey(preview))
+                throw new InvalidDataException($"{mod.Repository}'s {within} has no {preview}, which its {Folder}/{Manifest} names as a preview.");
             string path = $"{within}/{preview}";
             byte[] bytes = await github.Get(FileOf(mod.Repository, mod.Commit, path), cancel);
             RefusePointer(bytes, path);
@@ -354,16 +353,26 @@ public static class ModRepository
         return read == Error.Ok ? picture : throw new InvalidDataException($"The mod's preview {path} cannot be read as a PNG: {read}.");
     }
 
-    /// <summary>The <c>Release</c> folder of <paramref name="mod"/> in its repository, by its path there, with everything beneath it.</summary>
-    /// <param name="mod">The mod, whose repository's tree is gone down folder by folder from the commit it was found at.</param>
+    /// <summary>The path in its repository of the <c>Release</c> folder of <paramref name="mod"/>.</summary>
+    private static string WithinOf(RepositoryMod mod) => $"{Folder}/{mod.Id}/{Released}";
+
+    /// <summary>
+    /// The files of the <c>Release</c> folder of <paramref name="mod"/>, each by its path there, with its size: those its
+    /// repository's list gives, GitHub asked nothing (#5820), or, where the list gives none, those GitHub's API says the
+    /// folder holds.
+    /// </summary>
+    /// <param name="mod">The mod, whose repository's tree is gone down folder by folder from the commit it was found at where its files are not listed.</param>
     /// <param name="github">GitHub, as the game asks it.</param>
     /// <exception cref="IOException">GitHub could not be asked, or did not answer.</exception>
-    /// <exception cref="InvalidDataException">The folder is not there, or GitHub gave it cut short.</exception>
+    /// <exception cref="InvalidDataException">The folder is not there, GitHub gave it cut short, or it holds a submodule.</exception>
     /// <param name="cancel">Cancelled to give it up; nothing is then answered.</param>
-    private static async Task<(string Within, Engine.Values.GitHubTreeData Folder)> ReleaseFolder(RepositoryMod mod, GitHub github, CancellationToken cancel)
+    public static async Task<IReadOnlyDictionary<string, long>> ReleaseFiles(RepositoryMod mod, GitHub github, CancellationToken cancel = default)
     {
+        ArgumentNullException.ThrowIfNull(mod);
+        if (mod.Files is { } listed)
+            return listed;
         string repository = mod.Repository;
-        string within = $"{Folder}/{mod.Id}/{Released}";
+        string within = WithinOf(mod);
         string sha = mod.Tree;
         foreach (string step in within.Split('/'))
         {
@@ -374,7 +383,10 @@ public static class ModRepository
         Engine.Values.GitHubTreeData folder = await Tree(repository, sha, whole: true, github, cancel);
         if (folder.Truncated)
             throw new InvalidDataException($"GitHub gave {repository}'s {within} cut short.");
-        return (within, folder);
+        if (folder.Tree.FirstOrDefault(entry => entry.Type == "commit") is { } submodule)
+            throw new InvalidDataException($"{repository}'s {within}/{submodule.Path} is a submodule, which a mod cannot hold.");
+        return folder.Tree.Where(entry => entry.Type == "blob").ToDictionary(file => file.Path,
+            file => file.Size ?? throw new InvalidDataException($"GitHub gave {repository}'s {within}/{file.Path} no size."), StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -473,6 +485,12 @@ public sealed record RepositoryMod(string Tree, string Commit, Engine.Values.Mod
 {
     /// <summary>Its id.</summary>
     public string Id => Manifest.Id;
+
+    /// <summary>
+    /// Its files, each by its path in its <c>Release</c> folder, with its size in bytes, as its repository's list gives them
+    /// (<see cref="Engine.Values.RepositoryModData.Files"/>); null where the list gives none.
+    /// </summary>
+    public IReadOnlyDictionary<string, long>? Files { get; init; }
 
     /// <summary>The repository that offers it, as GitHub writes its name.</summary>
     public string Repository => Manifest.Source ?? throw new InvalidOperationException($"The repository's mod \"{Id}\" names no repository.");
