@@ -10,7 +10,7 @@ namespace Engine.World.Effects;
 /// and fainter, driven a little sideways by the wind, which now and then gusts and swings them for a moment, falling through
 /// the room across whatever the display shows; and a third far off, behind the room (<see cref="DistantRain"/>). A drop that
 /// comes down onto solid ground stops there and splashes: a small crown of droplets, a pixel each, thrown up and out, that fall
-/// back (<see cref="PixelBits"/>). Every sheet whitens as the room's lightning flashes, step for step with the room's own
+/// back (<see cref="PixelBits"/>). Ground that is the body of a thing is met where the thing is now (<see cref="CarriedGround"/>). Every sheet whitens as the room's lightning flashes, step for step with the room's own
 /// colours, and as it flashes a jagged bolt strikes far off in the sky (<see cref="LightningBolt"/>); while the rain falls the
 /// storm sky lifts half the world's dark off what lies far behind the room, and all of it as the lightning flashes
 /// (<see cref="SkyLift"/>). With SOFT FLASHES on (<see cref="WorldLight.SoftensFlashes"/>) all of it rises and falls by a fifth
@@ -110,6 +110,9 @@ public partial class ParticleRain : OverlayEffect, ISeenInItsPlace, ISteppedLook
     /// <summary>The room's colour effects of lightning, found as the rain first moves.</summary>
     private ColourEffect[]? _lightning;
 
+    /// <summary>The ground that moves with the room's things, found as the rain first meets any.</summary>
+    private CarriedGround? _carried;
+
     /// <summary>How bright the lightning flashes, nought for none to one at its height, as steadied with SOFT FLASHES.</summary>
     private float _flash;
 
@@ -165,7 +168,7 @@ public partial class ParticleRain : OverlayEffect, ISeenInItsPlace, ISteppedLook
         _room = room;
         _over = null;
         _chance = new LookChance(room.Scene, Named);
-        (_lightning, _flash) = (null, 0);
+        (_lightning, _carried, _flash) = (null, null, 0);
         (_wind, _untilGust, _gust, _gustLasts, _gustGone) = (SteadyWind, GustsApartLeast, 0, 1, 0);
         _bolt.Clear();
         _droplets.Clear();
@@ -278,24 +281,27 @@ public partial class ParticleRain : OverlayEffect, ISeenInItsPlace, ISteppedLook
         _over = shown;
         _distant.Step(shown, seconds, _chance);
         Blow(seconds);
+        CarriedGround carried = _carried ??= new CarriedGround(room);
+        carried.Follow();
         for (int i = 0; i < _drops.Length; i++)
         {
             ref Drop drop = ref _drops[i];
             Vector2 next = drop.At + new Vector2(_wind, 1) * (drop.Speed * seconds);
+            CarriedGround? ground = carried.IsNear(drop.At, next) ? carried : null;
             // A drop that starts within solid ground (above the display, in a ceiling of rock) is not rain anyone sees:
             // it starts again, unseen. One that comes down onto ground splashes there.
-            if (PixelBits.IsSolidAt(room.Terrain, drop.At))
+            if (PixelBits.IsSolidAt(room.Terrain, ground, drop.At))
             {
                 drop = NewDrop(shown, drop.Near, anywhere: false);
                 continue;
             }
 
-            if (IsActive && HitsGround(room, drop.At, next) is { } ground)
+            if (IsActive && HitsGround(room, ground, drop.At, next) is { } struck)
             {
                 // Only a drop falling within the room splashes: one blown in from past its side, into the wall there,
                 // starts again unseen.
                 if (InRoom(room, drop.At))
-                    Splash(ground, drop.Near);
+                    Splash(struck, drop.Near, ground?.CarrierAt(room.Terrain, struck));
                 drop = NewDrop(shown, drop.Near, anywhere: false);
                 continue;
             }
@@ -313,7 +319,7 @@ public partial class ParticleRain : OverlayEffect, ISeenInItsPlace, ISteppedLook
                 drop = NewDrop(shown, drop.Near, anywhere: false);
         }
 
-        _droplets.Step(terrain);
+        _droplets.Step(terrain, carried);
     }
 
     /// <summary>
@@ -328,6 +334,7 @@ public partial class ParticleRain : OverlayEffect, ISeenInItsPlace, ISteppedLook
     {
         float reach = Aside + (shown.Height + Above) * (SteadyWind + GustMost);
         var band = new Rect2(shown.Left - reach, shown.Top - Above, shown.Width + 2 * reach, shown.Height + Above);
+        CarriedGround carried = _carried ??= new CarriedGround(room);
         for (int i = 0; i < _drops.Length; i++)
         {
             ref Drop drop = ref _drops[i];
@@ -337,7 +344,7 @@ public partial class ParticleRain : OverlayEffect, ISeenInItsPlace, ISteppedLook
                 continue;
             else
                 drop.At = band.Position + (drop.At - band.Position).PosMod(band.Size);
-            if (!RainsOn(room, drop.At, shown.Top - Above))
+            if (!RainsOn(room, carried, drop.At, shown.Top - Above))
                 drop = NewDrop(shown, drop.Near, anywhere: false);
         }
 
@@ -349,15 +356,17 @@ public partial class ParticleRain : OverlayEffect, ISeenInItsPlace, ISteppedLook
     /// every half tile of its way: past no solid ground, and into the room by no side of it, as none that falls does (<see cref="Step"/>).
     /// </summary>
     /// <param name="room">The room it rains in.</param>
+    /// <param name="carried">The ground carried in the room, where it is now.</param>
     /// <param name="at">The place, in the room's pixels.</param>
     /// <param name="top">The height the drop would have started at, in the room's pixels.</param>
-    private bool RainsOn(Room room, Vector2 at, float top)
+    private bool RainsOn(Room room, CarriedGround carried, Vector2 at, float top)
     {
+        CarriedGround? ground = carried.IsNear(at, new Vector2(at.X - _wind * (at.Y - top), top)) ? carried : null;
         float apart = room.Terrain.TileSize / 2f;
         for (float up = 0; up <= at.Y - top; up += apart)
         {
             Vector2 from = at - new Vector2(_wind, 1) * up;
-            if (PixelBits.IsSolidAt(room.Terrain, from) || (from.Y >= 0 && AcrossRoom(room, at.X) && !AcrossRoom(room, from.X)))
+            if (PixelBits.IsSolidAt(room.Terrain, ground, from) || (from.Y >= 0 && AcrossRoom(room, at.X) && !AcrossRoom(room, from.X)))
                 return false;
         }
 
@@ -429,16 +438,17 @@ public partial class ParticleRain : OverlayEffect, ISeenInItsPlace, ISteppedLook
     /// at a time down its way; none where it meets none, or is outside the room.
     /// </summary>
     /// <param name="room">The room it rains in, whose ground the drop may come down on.</param>
+    /// <param name="ground">The ground carried in the room, where some may lie on its way; null for the room's own alone.</param>
     /// <param name="from">Where the drop's tip is, in the room's pixels.</param>
     /// <param name="to">Where it would come to.</param>
     /// <returns>The place on the ground's top row it reached; null for none.</returns>
-    private static Vector2? HitsGround(Room room, Vector2 from, Vector2 to)
+    private static Vector2? HitsGround(Room room, CarriedGround? ground, Vector2 from, Vector2 to)
     {
         int steps = Math.Max(1, (int)Math.Ceiling(to.Y - from.Y));
         for (int step = 1; step <= steps; step++)
         {
             Vector2 at = from.Lerp(to, (float)step / steps);
-            if (PixelBits.IsSolidAt(room.Terrain, at))
+            if (PixelBits.IsSolidAt(room.Terrain, ground, at))
                 return new Vector2(at.X, (float)Math.Floor(at.Y));
         }
 
@@ -451,7 +461,8 @@ public partial class ParticleRain : OverlayEffect, ISeenInItsPlace, ISteppedLook
     /// </summary>
     /// <param name="at">Where it came down, in the room's pixels.</param>
     /// <param name="near">Whether the drop was of the nearer sheet.</param>
-    private void Splash(Vector2 at, bool near)
+    /// <param name="carrier">Whose body it came down on (<see cref="CarriedGround.CarrierAt"/>), which its droplets move with; null for the room's own ground.</param>
+    private void Splash(Vector2 at, bool near, int? carrier)
     {
         int count = near ? 4 : 2;
         float strength = near ? 1f : 0.6f;
@@ -459,7 +470,7 @@ public partial class ParticleRain : OverlayEffect, ISeenInItsPlace, ISteppedLook
         {
             float across = ((float)_chance.Next() * 2 - 1) * 30 * strength;
             float up = -(25 + (float)_chance.Next() * 35) * strength;
-            _droplets.Throw(at + Vector2.Up, new Vector2(across + _wind * 120, up) / 60, (int)(DropletLife * (0.5 + _chance.Next() * 0.5)));
+            _droplets.Throw(at + Vector2.Up, new Vector2(across + _wind * 120, up) / 60, (int)(DropletLife * (0.5 + _chance.Next() * 0.5)), carrier);
         }
     }
 

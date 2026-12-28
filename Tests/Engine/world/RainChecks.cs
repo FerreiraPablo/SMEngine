@@ -1,4 +1,5 @@
 using Engine.Actors.Components;
+using Engine.Shared;
 using Engine.World;
 using Engine.World.Effects;
 using Godot;
@@ -6,7 +7,7 @@ using Godot;
 namespace Engine.Tests.World;
 
 /// <summary>Checks of what the rain says of its drops, and of whom a light thrown from behind the room's front falls on.</summary>
-public sealed class RainChecks
+public sealed partial class RainChecks
 {
     /// <summary>
     /// The drops falling are given in the room, each a line of its sheet's length going down; none are while the overlay's own
@@ -33,6 +34,86 @@ public sealed class RainChecks
 
         world.Session.Light.Switch(Look.InDepth, false);
         Expect.True(!falls.FallingDrops().Any(), "with its own pictures shown in its place it gives none");
+    }
+
+    /// <summary>A thing whose body is the two solid tiles laid at the middle of the room, now <see cref="Down"/> from there.</summary>
+    private sealed partial class Carrier : Node2D, ICarriesGround
+    {
+        public int Down { get; set; }
+
+        public PixelRect GroundAtRest => new(16, 32, 32, 16);
+
+        public (int Right, int Down) FromRest => (0, Down);
+    }
+
+    /// <summary>
+    /// The terrain that is a thing's body is met where the thing is and not where it is laid while the thing is away; the room's
+    /// other ground stays, and with the thing at rest all of it is as it is laid.
+    /// </summary>
+    [Check]
+    public void GroundAThingCarriesIsMetWhereTheThingIs()
+    {
+        using var world = new StandInWorld("......", "......", ".##...", "......", "......", "######");
+        Carrier carrier = world.Place(new Carrier { Name = "Carrier" }, 0, 0);
+        world.Setup();
+        var ground = new CarriedGround(world.Room);
+        bool Solid(int x, int y) => ground.IsSolidAt(world.Room.Terrain, new Vector2(x, y));
+
+        ground.Follow();
+        Expect.True(Solid(24, 40), "at rest its body is where it is laid");
+
+        carrier.Down = -20;
+        ground.Follow();
+        Expect.False(Solid(24, 40), "away, nothing is where it is laid");
+        Expect.False(Solid(24, 11), "nor above it");
+        Expect.True(Solid(24, 12) && Solid(24, 27), "its body is where it is");
+        Expect.False(Solid(24, 28), "and no further down");
+        Expect.False(Solid(50, 20), "nor to its side");
+        Expect.True(Solid(24, 88), "the room's own ground stays");
+
+        Expect.True(ground.CarrierAt(world.Room.Terrain, new Vector2(24, 20)) is { } carried && ground.MovedBy(carried) == new Vector2(0, -20), "its body moved as it did");
+        Expect.True(ground.CarrierAt(world.Room.Terrain, new Vector2(24, 88)) is null, "no thing carries the room's own ground");
+
+        // Partly over where it rests, it is solid there where it is and open where it is not.
+        carrier.Down = -8;
+        ground.Follow();
+        Expect.True(Solid(24, 36), "where it overlaps its place at rest it is solid");
+        Expect.False(Solid(24, 44), "below it, it is open");
+    }
+
+    /// <summary>
+    /// A bit thrown from a thing's body moves with the thing from the update after it is thrown, the thing having moved already in
+    /// that one; a bit of no thing's does not.
+    /// </summary>
+    [Check]
+    public void ABitThrownFromAThingMovesWithIt()
+    {
+        using var world = new StandInWorld("......", "......", ".##...", "......", "......", "######");
+        Carrier carrier = world.Place(new Carrier { Name = "Carrier" }, 0, 0);
+        world.Setup();
+        var ground = new CarriedGround(world.Room);
+        using var bits = new PixelBits(new PixelBits.Kind([Colors.White], 100, 0), 1);
+        var from = new Vector2(24, 10);
+
+        Move(-10);
+        bits.Throw(from, Vector2.Zero, 100, carrier: 0);
+        bits.Throw(from, Vector2.Zero, 100);
+        bits.Step(world.Room.Terrain, ground);
+        Expect.True(Places().All(at => at == from), "neither moves in the update it is thrown");
+
+        Move(-14);
+        bits.Step(world.Room.Terrain, ground);
+        Expect.True(Places().Order(Comparer<Vector2>.Create(static (a, b) => a.Y.CompareTo(b.Y))).SequenceEqual([from + new Vector2(0, -4), from]), "then the thing's alone moves, as far as it did");
+
+        void Move(int down)
+        {
+            carrier.Down = down;
+            ground.Follow();
+        }
+
+        Vector2[] Places() =>
+            [.. ((System.Collections.IEnumerable)typeof(PixelBits).GetField("_bits", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(bits)!)
+                .Cast<object>().Select(static bit => (Vector2)bit.GetType().GetField("At")!.GetValue(bit)!)];
     }
 
     /// <summary>

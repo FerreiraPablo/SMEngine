@@ -23,7 +23,8 @@ internal sealed partial class PixelBits : Node2D
 
     /// <summary>
     /// One bit: where it is and how fast it moves, in the room's pixels; how many updates it has lived and lives; and whether it
-    /// has been out in the open, as it may be thrown from within the ground it came off.
+    /// has been out in the open, as it may be thrown from within the ground it came off; and which carrier of ground it moves
+    /// with (<see cref="CarriedGround"/>), if any: left behind, it hung in the air over a ship coming down.
     /// </summary>
     private struct Bit
     {
@@ -32,6 +33,7 @@ internal sealed partial class PixelBits : Node2D
         public int Age;
         public int Life;
         public bool Out;
+        public int? Carrier;
     }
 
     private readonly Kind _kind;
@@ -45,20 +47,25 @@ internal sealed partial class PixelBits : Node2D
         (ZIndex, ZAsRelative) = (RoomDepth.InFrontOfThings + 1, false);
     }
 
-    /// <summary>Throws one at <paramref name="at"/>, moving at <paramref name="speed"/>, in the room's pixels and pixels an update, to live <paramref name="life"/> updates at most.</summary>
-    public void Throw(Vector2 at, Vector2 speed, int life) => _bits.Add(new Bit { At = at, Speed = speed, Life = life });
+    /// <summary>Throws one at <paramref name="at"/>, moving at <paramref name="speed"/>, in the room's pixels and pixels an update, to live <paramref name="life"/> updates at most, carried along by <paramref name="carrier"/> where one is given.</summary>
+    public void Throw(Vector2 at, Vector2 speed, int life, int? carrier = null) => _bits.Add(new Bit { At = at, Speed = speed, Life = life, Carrier = carrier });
 
     /// <summary>Lets go of every bit.</summary>
     public void Clear() => _bits.Clear();
 
     /// <summary>Moves each one update on in <paramref name="terrain"/>; one whose life is out, or that strikes the ground, is gone.</summary>
-    public void Step(Terrain terrain)
+    /// <param name="terrain">The room's terrain.</param>
+    /// <param name="carried">The ground that moves with the room's things; none for the terrain as it is laid.</param>
+    public void Step(Terrain terrain, CarriedGround? carried = null)
     {
         for (int at = _bits.Count - 1; at >= 0; at--)
         {
             Bit bit = _bits[at];
             bit.Age++;
-            if (bit.Age >= bit.Life || !Move(ref bit, terrain))
+            // In the update it is thrown, what it was thrown from has moved already.
+            if (bit.Age > 1 && bit.Carrier is { } carrier && carried is not null)
+                bit.At += carried.MovedBy(carrier);
+            if (bit.Age >= bit.Life || !Move(ref bit, terrain, carried))
                 _bits.RemoveAt(at);
             else
                 _bits[at] = bit;
@@ -66,14 +73,15 @@ internal sealed partial class PixelBits : Node2D
     }
 
     /// <summary>Moves a bit one update on, a pixel at a time so that none passes through the ground between; false where it strikes it.</summary>
-    private bool Move(ref Bit bit, Terrain terrain)
+    private bool Move(ref Bit bit, Terrain terrain, CarriedGround? carried)
     {
         bit.Speed.Y += _kind.Gravity;
         int steps = Math.Max(1, (int)MathF.Ceiling(bit.Speed.Length()));
+        CarriedGround? about = carried?.IsNear(bit.At, bit.At + bit.Speed) == true ? carried : null;
         for (int step = 0; step < steps; step++)
         {
             Vector2 next = bit.At + bit.Speed / steps;
-            bool solid = IsSolidAt(terrain, next);
+            bool solid = IsSolidAt(terrain, about, next);
             if (solid && bit.Out)
                 return false;
             bit.Out |= !solid;
@@ -82,6 +90,9 @@ internal sealed partial class PixelBits : Node2D
 
         return true;
     }
+
+    /// <summary>Whether the ground is solid at a point in the room's pixels: as <paramref name="carried"/> has it where given, or the terrain's alone.</summary>
+    internal static bool IsSolidAt(Terrain terrain, CarriedGround? carried, Vector2 at) => carried is null ? IsSolidAt(terrain, at) : carried.IsSolidAt(terrain, at);
 
     /// <summary>Whether <paramref name="terrain"/> is solid at a point in the room's pixels; outside the room nothing is.</summary>
     internal static bool IsSolidAt(Terrain terrain, Vector2 at)
