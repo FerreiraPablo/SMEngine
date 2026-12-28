@@ -639,6 +639,36 @@ public sealed class ShownViewChecks
         Expect.Equal((GameLoop.ScreenFor(asked, Standard), 8), GameLoop.FilledFor(asked, screen, window, Standard));
     }
 
+    /// <summary>
+    /// FULL SCREEN follows a window the system filled the screen with, or stopped, once the window has been as the game
+    /// asked for a while: not one that has yet to do so, as a Linux desktop's has for some frames, nor a minimized one.
+    /// </summary>
+    [Check]
+    public void FullScreenFollowsAWindowTheSystemChangesOnceItWasAsTheGameAsked()
+    {
+        const Window.ModeEnum Full = Window.ModeEnum.Fullscreen, Windowed = Window.ModeEnum.Windowed;
+        const int Settled = GameLoop.UpdatesToSettle;
+        Expect.Equal((1, false), GameLoop.Settled(0, Full, fullScreen: true));
+        Expect.Equal((Settled, false), GameLoop.Settled(Settled, Window.ModeEnum.Maximized, fullScreen: false));
+        Expect.Equal((0, false), GameLoop.Settled(Settled - 1, Windowed, fullScreen: true));
+        Expect.Equal((0, false), GameLoop.Settled(0, Full, fullScreen: false));
+        Expect.Equal((Settled, true), GameLoop.Settled(Settled, Full, fullScreen: false));
+        Expect.Equal((Settled, true), GameLoop.Settled(Settled, Windowed, fullScreen: true));
+        Expect.Equal((Settled, false), GameLoop.Settled(Settled, Window.ModeEnum.Minimized, fullScreen: true));
+    }
+
+    /// <summary>A window the system changed keeps the size and place it has, but for one that leaves full screen where the game asks for a size it has not given it.</summary>
+    [Check]
+    public void AWindowTheSystemChangedIsLeftAsItIsUnlessAnotherSizeIsAsked()
+    {
+        Vector2I size = new(1280, 720), other = new(1920, 1080);
+        Expect.True(GameLoop.StaysAsTheSystemPutIt((other, true), filled: false, size), "the window that fills the screen was set again");
+        Expect.True(GameLoop.StaysAsTheSystemPutIt((size, false), filled: true, size), "the window sized by hand was set again");
+        Expect.False(GameLoop.StaysAsTheSystemPutIt((other, false), filled: true, size), "the size chosen in full screen was not given");
+        Expect.False(GameLoop.StaysAsTheSystemPutIt((size, false), filled: true, null), "a game begun in full screen was given no size");
+        Expect.False(GameLoop.StaysAsTheSystemPutIt((size, false), filled: false, size), "a game that asks the same still was followed");
+    }
+
     /// <summary>A window's screen is its size over the largest whole scale the standard screen fits at, wide, tall or exact, and the standard screen in a window smaller than it.</summary>
     [Check]
     public void TheWindowShowsTheStandardScreenWholeAndEachSideAsFarAsItReachesAtTheScale()

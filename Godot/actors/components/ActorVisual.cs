@@ -351,6 +351,18 @@ public partial class ActorVisual : Node2D, Ui.IRecoloured
     public bool LitAsOneBody { get; set; }
 
     /// <summary>
+    /// Whether what its picture shows goes on past the picture's left edge in what stands beside it, as a pipe goes on from
+    /// its mouth: that edge is then no outline, and is not lit as one where the picture is drawn in front of the player. Left
+    /// is the picture's as it is laid (<see cref="Turned"/>), before its thing is mirrored.
+    /// </summary>
+    [Export]
+    public bool GoesOnPastLeft { get; set; }
+
+    /// <summary>The same of the picture's right edge (<see cref="GoesOnPastLeft"/>).</summary>
+    [Export]
+    public bool GoesOnPastRight { get; set; }
+
+    /// <summary>
     /// Whether its thing throws the light thrown from behind the front (<see cref="World.BehindFront"/>): that light does
     /// not fall on it, as a lamp worn does not light its wearer (<see cref="World.BehindFront.Thrower"/>).
     /// </summary>
@@ -378,7 +390,10 @@ public partial class ActorVisual : Node2D, Ui.IRecoloured
         }
 
         if (_edges is not null)
+        {
+            _edges.GoesOnPast = (GoesOnPastLeft, GoesOnPastRight);
             _edges.Visible = edged;
+        }
     }
 
     /// <summary>Whether its thing is part of the wall, stopping light as rock does; worked out the first time it is drawn.</summary>

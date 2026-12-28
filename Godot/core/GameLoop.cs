@@ -40,10 +40,23 @@ public partial class GameLoop : Node
     private bool _setsWindow;
 
     /// <summary>
-    /// Whether the system may fill the screen with the window by itself, as macOS does by its green button: it does so
-    /// with a window that can be sized. FULL SCREEN then follows the window (<see cref="FollowWindow"/>).
+    /// Whether the system may fill the screen with the window by itself, as macOS does by its green button and a Linux
+    /// desktop by a key or button of its own: it does so with a window that can be sized. FULL SCREEN then follows the
+    /// window (<see cref="FollowWindow"/>).
     /// </summary>
     private bool _followsWindow;
+
+    /// <summary>
+    /// The updates in a row the window must have been as the game asked before the game follows it: half a second. A Linux
+    /// desktop does what it is asked some frames later, and the window may tell its old mode again until then.
+    /// </summary>
+    public const int UpdatesToSettle = 30;
+
+    /// <summary>The updates in a row the window has been as the game last asked, no more than <see cref="UpdatesToSettle"/>.</summary>
+    private int _updatesSettled;
+
+    /// <summary>The size the game last gave the window, or null while it has given none.</summary>
+    private Vector2I? _sizeSet;
 
     /// <summary>The window the loop last set, its size and whether it fills the screen; null until it first sets one.</summary>
     private (Vector2I Size, bool FullScreen)? _windowSet;
@@ -415,13 +428,61 @@ public partial class GameLoop : Node
 
     /// <summary>
     /// Switches the game's FULL SCREEN when the system has filled the screen with the window, or stopped, without the
-    /// game asking: what the game asks then agrees with the window, in its shape and its menu alike. Asked each update,
-    /// as macOS tells of the window's new size before its mode has changed.
+    /// game asking: what the game asks then agrees with the window, in its shape and its menu alike. The window stays as
+    /// the system left it, unless the game asks for another size than it last gave it.
     /// </summary>
     private void FollowWindow()
     {
-        if (_followsWindow && _windowSet is { } set && (GetWindow().Mode == Window.ModeEnum.Fullscreen) != set.FullScreen)
+        if (!_followsWindow || _windowSet is not { } set)
+            return;
+        (_updatesSettled, bool follows) = Settled(_updatesSettled, GetWindow().Mode, set.FullScreen);
+        if (!follows)
+            return;
+        (Vector2I Size, bool FullScreen) asked = Session.Definition.DisplayWindow(Session);
+        // The player may have switched it on this same update.
+        if (asked.FullScreen == set.FullScreen)
+        {
             Session.Definition.SwitchFullScreen(Session);
+            asked = Session.Definition.DisplayWindow(Session);
+        }
+
+        if (StaysAsTheSystemPutIt(asked, set.FullScreen, _sizeSet))
+        {
+            _windowSet = asked;
+            FitScreen();
+        }
+        else
+        {
+            // The game sets the window itself, or asks the same still: followed again only once the window is as it asks.
+            _updatesSettled = 0;
+        }
+    }
+
+    /// <summary>
+    /// Whether a window the system changed is as the game now asks, and so is left as it is: it fills the screen, or it
+    /// has stopped and the game asks for no other size than it last gave it.
+    /// </summary>
+    /// <param name="asked">What the game asks now that it follows the window.</param>
+    /// <param name="filled">Whether the game asked for the window to fill the screen before.</param>
+    /// <param name="given">The size the game last gave the window, or null for none.</param>
+    public static bool StaysAsTheSystemPutIt((Vector2I Size, bool FullScreen) asked, bool filled, Vector2I? given) =>
+        asked.FullScreen != filled && (asked.FullScreen || asked.Size == given);
+
+    /// <summary>
+    /// The updates in a row the window has been as the game asked, this one among them, and whether the game follows it
+    /// now: it was so long enough, and the system has since changed it. A window that never did what the game asked is not
+    /// followed, and a minimized one says nothing of either.
+    /// </summary>
+    /// <param name="before">The updates in a row before this one.</param>
+    /// <param name="mode">The window's mode now.</param>
+    /// <param name="fullScreen">Whether the game asked for the window to fill the screen.</param>
+    public static (int Updates, bool Follows) Settled(int before, Window.ModeEnum mode, bool fullScreen)
+    {
+        if (mode == Window.ModeEnum.Minimized)
+            return (before, false);
+        if ((mode == Window.ModeEnum.Fullscreen) == fullScreen)
+            return (Math.Min(before + 1, UpdatesToSettle), false);
+        return before >= UpdatesToSettle ? (before, true) : (0, false);
     }
 
     /// <summary>
@@ -435,8 +496,11 @@ public partial class GameLoop : Node
         (Vector2I Size, bool FullScreen) asked = Session.Definition.DisplayWindow(Session);
         if (_windowSet == asked)
             return;
-        _windowSet = asked;
         Window window = GetWindow();
+        // A window that already fills the screen, or not, as it is asked to has nothing to settle.
+        if (_windowSet?.FullScreen != asked.FullScreen)
+            _updatesSettled = (window.Mode == Window.ModeEnum.Fullscreen) == asked.FullScreen ? UpdatesToSettle : 0;
+        _windowSet = asked;
         if (asked.FullScreen)
         {
             window.Mode = Window.ModeEnum.Fullscreen;
@@ -445,6 +509,7 @@ public partial class GameLoop : Node
         {
             window.Mode = Window.ModeEnum.Windowed;
             window.Size = asked.Size;
+            _sizeSet = asked.Size;
             window.MoveToCenter();
         }
 

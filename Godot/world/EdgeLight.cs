@@ -27,6 +27,12 @@ public partial class EdgeLight : Node2D
     /// <summary>The uniform that says whether a picture goes on past its edge, read round from its other side.</summary>
     private static readonly StringName PastEdgeCoveredUniform = "past_edge_covered";
 
+    /// <summary>The uniform that says whether past its picture's left edge is what the edge shows.</summary>
+    private static readonly StringName GoesOnPastLeftUniform = "goes_on_past_left";
+
+    /// <summary>The uniform that says whether past its picture's right edge is what the edge shows.</summary>
+    private static readonly StringName GoesOnPastRightUniform = "goes_on_past_right";
+
     /// <summary>The uniform that holds how many pixels across each picture is.</summary>
     private static readonly StringName PictureSizeUniform = "picture_size";
 
@@ -53,6 +59,10 @@ public partial class EdgeLight : Node2D
         // (a sheet of falling sand, dithered, whose holes go on past every tile's edge: taken for covered there, every
         // edge of every tile showed darker, a grid), or past its edge is clear.
         uniform bool past_edge_covered = false;
+        // Whether past its left edge, and its right, is what the edge shows there: covered beside a covered pixel, as where
+        // another picture goes on from it, and clear beside a clear one.
+        uniform bool goes_on_past_left = false;
+        uniform bool goes_on_past_right = false;
         // How far light reaches into a thing from its outline, in pixels (TerrainShadows.Reach): a constant, and the
         // outline is looked for with a whole-number count up to it. A count of fractions up to a uniform hung the
         // Retroid Pocket Classic's Adreno GPU once a light reached the thing, and the driver then dropped the game's
@@ -103,13 +113,17 @@ public partial class EdgeLight : Node2D
                     vec2 at = UV + step * apart;
                     vec2 pixel = at * size;
                     bool beyond = pixel.x < low.x || pixel.y < low.y || pixel.x > high.x || pixel.y > high.y;
+                    bool goes_on = pixel.y >= low.y && pixel.y <= high.y
+                        && ((goes_on_past_left && pixel.x < low.x) || (goes_on_past_right && pixel.x > high.x));
                     if (beyond && past_edge_covered) {
                         vec2 span = high - low;
                         pixel = low + mod(pixel - low, span);
                         at = pixel / size;
+                    } else if (goes_on) {
+                        at = clamp(pixel, low + 0.5, high - 0.5) / size;
                     }
                     // Read at its one level: a loop left early gives a read that picks its own level nothing to go by.
-                    bool clear = beyond && !past_edge_covered ? true : textureLod(TEXTURE, at, 0.0).a < 0.5;
+                    bool clear = beyond && !past_edge_covered && !goes_on ? true : textureLod(TEXTURE, at, 0.0).a < 0.5;
                     if (clear) {
                         nearest = min(nearest, apart);
                         outward += along * (float(reach) + 1.0 - apart);
@@ -145,6 +159,23 @@ public partial class EdgeLight : Node2D
 
     /// <summary>Whether its picture goes on past its edge, read round from its other side (a tile's picture goes on into the next), or past its edge is clear.</summary>
     internal bool PastEdgeCovered { get; init; }
+
+    /// <summary>Whether past its picture's left edge, and its right, is taken for what the edge shows there, as where another picture goes on from it (<see cref="Engine.Actors.Components.ActorVisual.GoesOnPastLeft"/>).</summary>
+    internal (bool Left, bool Right) GoesOnPast
+    {
+        get => _goesOnPast;
+        set
+        {
+            if (_goesOnPast == value)
+                return;
+            _goesOnPast = value;
+            if (Material is ShaderMaterial look)
+                ShowGoesOn(look);
+        }
+    }
+
+    /// <summary>What <see cref="GoesOnPast"/> gives.</summary>
+    private (bool Left, bool Right) _goesOnPast;
 
     /// <summary>Whether it draws a whole every update, as a thing that moves and changes does; a terrain's is redrawn when its tiles are.</summary>
     internal bool RedrawsEveryUpdate { get; init; }
@@ -184,6 +215,7 @@ public partial class EdgeLight : Node2D
     {
         var look = new ShaderMaterial { Shader = Look };
         look.SetShaderParameter(PastEdgeCoveredUniform, PastEdgeCovered);
+        ShowGoesOn(look);
         ShowCells(look);
         Material = look;
         _drawn = null;
@@ -206,6 +238,14 @@ public partial class EdgeLight : Node2D
         _drawn = (across, down);
         look.SetShaderParameter(DrawnAcrossUniform, across);
         look.SetShaderParameter(DrawnDownUniform, down);
+    }
+
+    /// <summary>Hands its look which edges its picture goes on past.</summary>
+    /// <param name="look">The material it is drawn with.</param>
+    private void ShowGoesOn(ShaderMaterial look)
+    {
+        look.SetShaderParameter(GoesOnPastLeftUniform, _goesOnPast.Left);
+        look.SetShaderParameter(GoesOnPastRightUniform, _goesOnPast.Right);
     }
 
     /// <summary>Hands its look where its pictures lie, where it has been told.</summary>

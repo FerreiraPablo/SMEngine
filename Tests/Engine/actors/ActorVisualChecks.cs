@@ -518,6 +518,42 @@ public sealed class ActorVisualChecks
         Expect.False(assets.Library.Has(regions), "a map of regions once the folder is taken away");
     }
 
+    /// <summary>
+    /// Which edges a visual's picture goes on past is told to what lights its outline, of its picture drawn in front and of the
+    /// part of it in front alike, and told again when it changes. What is drawn of it is not looked at here.
+    /// </summary>
+    [Check]
+    public void TheEdgesAPictureGoesOnPastAreToldToWhatLightsItsOutline()
+    {
+        using var assets = new TempAssets()
+            .WithBytes("pictures/a.png", Picture(new Color(1, 0, 0)))
+            .WithBytes("pictures/a.front.png", Picture(new Color(1, 0, 0)));
+        var visual = new ActorVisual { ZIndex = Engine.World.RoomDepth.InFrontOfThings };
+        ((SceneTree)Godot.Engine.GetMainLoop()).Root.AddChild(visual);
+        try
+        {
+            visual.Bind(assets.Library);
+            visual.Show("pictures/a.png");
+            VisualFront front = visual.GetChildren(true).OfType<VisualFront>().Single();
+            foreach ((bool left, bool right) in new[] { (false, false), (true, false), (false, true), (false, false) })
+            {
+                (visual.GoesOnPastLeft, visual.GoesOnPastRight) = (left, right);
+                visual._Process(0);
+                front._Process(0);
+                foreach (Node2D lit in new Node2D[] { visual, front })
+                {
+                    var look = (ShaderMaterial)lit.GetChildren(true).OfType<Engine.World.EdgeLight>().Single().Material;
+                    Expect.Equal(left, look.GetShaderParameter("goes_on_past_left").AsBool());
+                    Expect.Equal(right, look.GetShaderParameter("goes_on_past_right").AsBool());
+                }
+            }
+        }
+        finally
+        {
+            visual.Free();
+        }
+    }
+
     private static byte[] Picture(Color colour)
     {
         Image image = Image.CreateEmpty(2, 2, false, Image.Format.Rgba8);

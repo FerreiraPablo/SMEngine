@@ -38,6 +38,7 @@ public partial class VisualFront : Node2D
         LightMask = visual.LitAsOneBody ? visual.LightMask : 0;
         // Mirrored with its visual's picture, it is lit about its outline on the side that then faces each light (#5603).
         _edges.Mirrored = visual.ShownMirrored;
+        _edges.GoesOnPast = (visual.GoesOnPastLeft, visual.GoesOnPastRight);
         _edges.Visible = !visual.GivesOwnLight && !visual.LitAsOneBody;
     }
 
