@@ -24,6 +24,9 @@ public static class ModRepository
     /// <summary>The folder within a mod's of a repository that holds its files: all of it that is downloaded.</summary>
     public const string Released = "Release";
 
+    /// <summary>The folder within <see cref="Folder"/> that holds the mods' clips (<see cref="ModClip"/>), each named by its mod's id.</summary>
+    public const string Clips = "clips";
+
     /// <summary>A repository's list of its mods, in its <c>Mods</c> folder: every mod it holds.</summary>
     [Engine.Mods.ModFile(typeof(Engine.Values.ModRepositoryData))]
     public const string Manifest = "mods.json";
@@ -272,6 +275,72 @@ public static class ModRepository
         }
 
         return pictures;
+    }
+
+    /// <summary>
+    /// Those of <paramref name="mods"/> that have a clip (<see cref="ModClip"/>) no larger than one may be, with none of them
+    /// brought. Each repository is asked once, for what its folder of clips holds: GitHub answers only so many requests an hour.
+    /// </summary>
+    /// <param name="mods">Mods as <see cref="List"/> found them.</param>
+    /// <param name="github">GitHub, as the game asks it.</param>
+    /// <param name="cancel">Cancelled to give it up; nothing is then answered.</param>
+    /// <exception cref="IOException">GitHub could not be asked, or did not answer.</exception>
+    /// <exception cref="Engine.Json.JsonReadException">What it answered is no list of a folder.</exception>
+    public static async Task<IReadOnlyList<RepositoryMod>> WithClips(IReadOnlyList<RepositoryMod> mods, GitHub github, CancellationToken cancel = default)
+    {
+        ArgumentNullException.ThrowIfNull(mods);
+        var with = new List<RepositoryMod>();
+        foreach (IGrouping<(string Repository, string Commit), RepositoryMod> held in mods.GroupBy(static mod => (mod.Repository, mod.Commit)))
+        {
+            if (!s_clips.TryGetValue(held.Key, out IReadOnlySet<string>? clips))
+            {
+                try
+                {
+                    clips = ClipsIn(await Text($"{GitHub.Api}/repos/{held.Key.Repository}/contents/{Folder}/{Clips}?ref={held.Key.Commit}", github, cancel));
+                }
+                catch (GitHubNotFoundException)
+                {
+                    // It has no folder of clips.
+                    clips = new HashSet<string>();
+                }
+
+                s_clips[held.Key] = clips;
+            }
+
+            with.AddRange(held.Where(mod => clips.Contains(mod.Id)));
+        }
+
+        return with;
+    }
+
+    /// <summary>The mods with a clip in each repository as it was at a commit, which never changes, once read.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string Repository, string Commit), IReadOnlySet<string>> s_clips = new();
+
+    /// <summary>The ids of the mods whose clips are in a folder of them, of those no larger than a clip may be.</summary>
+    /// <param name="listed">The folder as GitHub lists it: each thing in it with its name, its type and its size.</param>
+    /// <exception cref="Engine.Json.JsonReadException">It is not JSON.</exception>
+    public static IReadOnlySet<string> ClipsIn(string listed)
+    {
+        ArgumentNullException.ThrowIfNull(listed);
+        return ((Engine.Json.JsonArray)Engine.Json.JsonValue.Parse(listed)).Items.Cast<Engine.Json.JsonObject>()
+            .Where(static entry => entry["type"] is Engine.Json.JsonText { Value: "file" } && entry["size"] is Engine.Json.JsonNumber size && size.Value <= ModClip.Most)
+            .Select(static entry => ((Engine.Json.JsonText)entry["name"]!).Value).Where(static name => name.EndsWith(ModClip.Ending, StringComparison.Ordinal))
+            .Select(static name => name[..^ModClip.Ending.Length]).ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>The files in the clip of <paramref name="mod"/>, one that has one (<see cref="WithClips"/>), brought alone, with none of the mod's own files.</summary>
+    /// <param name="mod">The mod as it was found in its repository's list.</param>
+    /// <param name="github">GitHub, as the game asks it.</param>
+    /// <param name="cancel">Cancelled to give it up; nothing is then answered.</param>
+    /// <exception cref="IOException">GitHub could not be asked, or did not answer.</exception>
+    /// <exception cref="InvalidDataException">It is no clip, or is kept by Git LFS.</exception>
+    public static async Task<IReadOnlyList<(string Path, byte[] Bytes)>> Clip(RepositoryMod mod, GitHub github, CancellationToken cancel = default)
+    {
+        ArgumentNullException.ThrowIfNull(mod);
+        string path = $"{Folder}/{Clips}/{mod.Id}{ModClip.Ending}";
+        byte[] clip = await github.Get(FileOf(mod.Repository, mod.Commit, path), cancel);
+        RefusePointer(clip, path);
+        return ModClip.FilesIn(clip);
     }
 
     /// <summary>The picture of the PNG <paramref name="png"/>, the mod's file <paramref name="path"/>.</summary>

@@ -187,6 +187,14 @@ public sealed class ContentLibrary
     /// </summary>
     public ContentLibrary WithNothingLaid() => new(this, new LoadedPictures { Assets = _textures.Assets.LaidOver([]) });
 
+    /// <summary>
+    /// Tells <paramref name="told"/> each path asked of this library, and of those made from it afterwards
+    /// (<see cref="WithNothingLaid"/>), whether or not there is a file for it: for what finds which of a mod's files a
+    /// stretch of play reads (<see cref="ModClip"/>).
+    /// </summary>
+    /// <param name="told">Called from whatever thread asks; null to tell no one again.</param>
+    internal void TellAsked(Action<string>? told) => _textures.Assets.Asked = told;
+
     private ContentLibrary(ContentLibrary of, LoadedPictures textures)
     {
         PlayersTrackForms = of.PlayersTrackForms;

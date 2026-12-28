@@ -33,6 +33,9 @@ internal sealed class AssetTree
     /// <summary>The file each path reads, by its path in the tree, its folders parted by "/".</summary>
     private readonly Dictionary<string, Entry> _files;
 
+    /// <summary>Told each path as it is asked for, whether or not there is a file for it, from any thread; null for no one. The trees laid over from this one tell it too.</summary>
+    public Action<string>? Asked { get; set; }
+
     /// <summary>Each data file's values as the tree and the folders laid over it give them, as the text of one JSON document, by its path, what it is made from not laid under it.</summary>
     private readonly Dictionary<string, string> _given;
 
@@ -161,7 +164,7 @@ internal sealed class AssetTree
             data[path] = Laid(path, layers, held);
         }
 
-        return new AssetTree(files, data, tree.Pictures.LaidOver(names), holders, tree, tree._assets);
+        return new AssetTree(files, data, tree.Pictures.LaidOver(names), holders, tree, tree._assets) { Asked = Asked };
     }
 
 #if TOOLS
@@ -331,13 +334,21 @@ internal sealed class AssetTree
     /// <param name="path">A path in the tree, its folders parted by "/".</param>
     /// <param name="entry">The file, and whether it is laid over the tree.</param>
     /// <returns>Whether there is one.</returns>
-    public bool TryGetFile(string path, out Entry entry) => _files.TryGetValue(path, out entry);
+    public bool TryGetFile(string path, out Entry entry)
+    {
+        Asked?.Invoke(path);
+        return _files.TryGetValue(path, out entry);
+    }
 
     /// <summary>The values of the data file at <paramref name="path"/>, as the text of one JSON document, if there is one.</summary>
     /// <param name="path">The data file's path in the tree.</param>
     /// <param name="text">Its values whole, with those of what it is made from.</param>
     /// <returns>Whether there is one.</returns>
-    public bool TryGetData(string path, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out string text) => _data.TryGetValue(path, out text);
+    public bool TryGetData(string path, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out string text)
+    {
+        Asked?.Invoke(path);
+        return _data.TryGetValue(path, out text);
+    }
 
     /// <summary>
     /// The data file at <paramref name="path"/> as <paramref name="read"/> makes it of its values, a <paramref name="type"/>:
@@ -351,8 +362,11 @@ internal sealed class AssetTree
     /// <exception cref="ContentException">There is no such data file.</exception>
     /// <exception cref="JsonReadException">Its values are not what <paramref name="read"/> reads.</exception>
     public T Read<T>(string path, Type type, Func<string, T> read)
-        where T : notnull =>
-        (T)_read.GetOrAdd((path, type), _ => _data.TryGetValue(path, out string? text) ? read(text) : throw new ContentException(path, "does not exist in the assets."));
+        where T : notnull
+    {
+        Asked?.Invoke(path);
+        return (T)_read.GetOrAdd((path, type), _ => _data.TryGetValue(path, out string? text) ? read(text) : throw new ContentException(path, "does not exist in the assets."));
+    }
 
     /// <summary>
     /// What the data file at <paramref name="path"/> holds in the tree and in each folder laid over it, the tree's first and
@@ -362,6 +376,7 @@ internal sealed class AssetTree
     /// <returns>Each layer's text, and the folder that holds it; null for the tree's own.</returns>
     public IEnumerable<(string Text, string? Folder)> LayersOf(string path)
     {
+        Asked?.Invoke(path);
         if ((_tree ?? this)._given.TryGetValue(path, out string? own))
             yield return (own, null);
         if (!_holders.TryGetValue(path, out List<string>? held))
