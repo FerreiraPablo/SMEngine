@@ -198,12 +198,20 @@ public sealed class Block : Core.ISoundSource
             _giveWay = _giveWay.Stepped();
             if (!_giveWay.IsOver)
                 return false;
+            // The update it gives way on is the first of those it is broken for, as the update a hit breaks one on is:
+            // one that regrows after 46 updates and gave way on this one stands again from the 47th, this one counted.
             Break();
+            StepBroken();
             return true;
         }
 
-        if (!Broken)
-            return false;
+        return Broken && StepBroken();
+    }
+
+    /// <summary>Counts an update of its being broken, which brings it back once its time to regrow is up.</summary>
+    /// <returns>Whether its solidity or its look may have changed.</returns>
+    private bool StepBroken()
+    {
         _brokenFor++;
         if (Type.RegrowsAfter == 0)
             return ShowsChange();
