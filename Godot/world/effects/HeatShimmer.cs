@@ -138,7 +138,7 @@ public partial class HeatShimmer : BackdropWaveEffect, Engine.Looks.IOnlyLook, E
     {
         if (_room is not { } room || !IsActive || !Shimmers)
             return null;
-        PixelRect shown = room.Session.Shown.RectOf(room.Session.Camera);
+        PixelRect shown = room.Shown.RectOf(room.Camera);
         return new Rect2(shown.Left - Position.X, shown.Top - Position.Y, shown.Width, shown.Height);
     }
 

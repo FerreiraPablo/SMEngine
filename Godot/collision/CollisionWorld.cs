@@ -27,7 +27,11 @@ public sealed class CollisionWorld
     /// The regions where the room's ways out lie, which the room gives as it is set up. A way out is open to whoever
     /// leaves by it, and a wall, as terrain is, to a move that says so (<see cref="MoveOptions.StoppedByWaysOut"/>).
     /// </summary>
-    public IReadOnlyList<PixelRect> WaysOut { get; set; } = [];
+    public IReadOnlyList<PixelRect> WaysOut { get; private set; } = [];
+
+    /// <summary>Says which areas the room is left by.</summary>
+    /// <param name="waysOut">The areas.</param>
+    public void LeaveBy(IReadOnlyList<PixelRect> waysOut) => WaysOut = waysOut ?? throw new ArgumentNullException(nameof(waysOut));
 
     /// <summary>
     /// The blocks things of the room hold while they lie in them, as an item holds the block it lies in: open to the

@@ -186,7 +186,7 @@ public static class LookPieces
     }
 
     /// <summary>Every part of the engine's, by its name.</summary>
-    public static IReadOnlyDictionary<string, string> All { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
+    public static IReadOnlyDictionary<string, string> All { get; } = new Dictionary<string, string>(World.Effects.LiquidParts.All, StringComparer.Ordinal)
     {
         ["time"] = Time,
         ["noise"] = Noise,

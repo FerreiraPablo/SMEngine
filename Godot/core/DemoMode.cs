@@ -11,47 +11,31 @@ namespace Engine.Core;
 /// last. Anything pressed after its first update of play, or while its last picture is held, ends it there. It ends at
 /// once when play leads anywhere a demo does not follow (<see cref="StaysTheDemo"/>).
 /// </summary>
-public abstract partial class DemoMode : PlayingMode
+public abstract partial class DemoMode : PlayingMode, ITakes<DemoSchedule>
 {
+    /// <summary>Which demo follows which, handed as the demo takes control.</summary>
+    private DemoSchedule? _schedule;
+
+    /// <inheritdoc/>
+    public void Take(DemoSchedule service) => _schedule = service;
+
     /// <summary>The buttons the demo presses, one update's at a time; once they run out it presses nothing.</summary>
     private readonly RecordedInputSource _recording;
 
     /// <summary>The updates of play it lasts after its first, its last picture is held, and the screen is black before and after it.</summary>
     private readonly int _lasts, _holds, _loads, _leaves;
 
-    /// <summary>The parts a demo goes through, in order.</summary>
-    private enum Part
-    {
-        /// <summary>The screen is black while its first room is made ready a step an update, for a demo that has it so (<see cref="PlayingMode.ReadiesFirstRoom"/>).</summary>
-        Readying,
+    /// <summary>The part of it the demo is in.</summary>
+    private readonly Engine.Actors.Components.StateMachine<DemoMode> _part;
 
-        /// <summary>The screen is black while its room is made ready.</summary>
-        Loading,
+    /// <summary>The buttons pressed on the update being played, which a press among them ends the demo by.</summary>
+    private GameInput? _input;
 
-        /// <summary>Play is shown, pressed by the recording.</summary>
-        Playing,
-
-        /// <summary>Its last picture is held, nothing moving.</summary>
-        Holding,
-
-        /// <summary>The screen is black again, until what follows it does.</summary>
-        Leaving,
-    }
-
-    /// <summary>The part it is in now.</summary>
-    private Part _part = Part.Loading;
-
-    /// <summary>The updates left of the part it is in, but of its play.</summary>
-    private int _left;
+    /// <summary>What the update being played hands over to: the demo itself, unless a part of it says another.</summary>
+    private GameMode? _follows;
 
     /// <summary>The updates of play it has shown.</summary>
     private int _played;
-
-    /// <summary>Whether a press ended it.</summary>
-    private bool _cancelled;
-
-    /// <summary>The demo that follows it in its set, chosen on the first black update after it; null after the last of a set.</summary>
-    private string? _next;
 
     /// <summary>A demo that plays <paramref name="recording"/> in its room.</summary>
     /// <param name="entry">Where in the room the player starts.</param>
@@ -68,7 +52,7 @@ public abstract partial class DemoMode : PlayingMode
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(leavingUpdates);
         _recording = new RecordedInputSource(recording);
         (_lasts, _loads, _holds, _leaves) = (lastsUpdates, loadingUpdates, holdUpdates, leavingUpdates);
-        _left = loadingUpdates;
+        _part = new Engine.Actors.Components.StateMachine<DemoMode>(this, new Loading(loadingUpdates));
     }
 
     /// <inheritdoc/>
@@ -89,11 +73,11 @@ public abstract partial class DemoMode : PlayingMode
     protected virtual bool IsOfASet => true;
 
     /// <summary>Whether it is on screen: past what it is black for as it begins, and before it is as it ends.</summary>
-    public bool Shows => _part is Part.Playing or Part.Holding && _played > 1;
+    public bool Shows => _part.Current is Playing or Holding && _played > 1;
 
     /// <summary>Whether its last picture is held, for no more than <paramref name="updates"/> more.</summary>
     /// <param name="updates">The updates left, at most, before it goes from the screen.</param>
-    public bool IsLeftFor(int updates) => _part == Part.Holding && _left <= updates;
+    public bool IsLeftFor(int updates) => _part.Current is Holding held && held.Left <= updates;
 
     /// <summary>Ends it here, as if it had played out.</summary>
     protected void EndHere() => Leave(cancelled: false);
@@ -108,7 +92,7 @@ public abstract partial class DemoMode : PlayingMode
     {
         base.Enter();
         if (ReadiesFirstRoom)
-            _part = Part.Readying;
+            _part.ChangeTo(new Readying());
 
         // The screen is black until its first update of play.
         Session.Darkness.Show(Session.Darkness.Levels);
@@ -117,63 +101,116 @@ public abstract partial class DemoMode : PlayingMode
     /// <inheritdoc/>
     public override GameMode Step(GameInput input)
     {
-        switch (_part)
+        (_input, _follows) = (input, this);
+        _part.Step();
+        return _follows;
+    }
+
+    /// <summary>Plays an update of the demo's play, pressed by its recording. Returns what it hands over to.</summary>
+    private GameMode PlayUpdate() => base.Step(Session.Schemes.IntentsOfRecorded(_recording.Next(), RecordedIn));
+
+    /// <summary>Whether anything was pressed on the update being played, the pointer too.</summary>
+    private bool WasPressed => _input!.AnyPressed || _input.Pointer.Pressed;
+
+    /// <summary>The screen is black while its first room is made ready a step an update, for a demo that has it so (<see cref="PlayingMode.ReadiesFirstRoom"/>).</summary>
+    private sealed class Readying : Engine.Actors.Components.State<DemoMode>
+    {
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<DemoMode> Step(DemoMode owner)
         {
-            case Part.Readying:
-                PrepareMore();
-                if (HasMoreToPrepare)
-                    return this;
-                EnterFirstRoom();
-                _part = Part.Loading;
+            owner.PrepareMore();
+            if (owner.HasMoreToPrepare)
                 return this;
+            owner.EnterFirstRoom();
+            return new Loading(owner._loads);
+        }
+    }
 
-            case Part.Loading:
-                if (_left == _loads)
-                    SetUp();
-                if (--_left == 0)
-                    _part = Part.Playing;
+    /// <summary>The screen is black while its room is made ready: it is set up on the first of these updates.</summary>
+    /// <param name="updates">The updates the screen is black for.</param>
+    private sealed class Loading(int updates) : Engine.Actors.Components.State<DemoMode>
+    {
+        private int _left = updates;
+
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<DemoMode> Step(DemoMode owner)
+        {
+            if (_left == owner._loads)
+                owner.SetUp();
+            return --_left == 0 ? new Playing() : this;
+        }
+    }
+
+    /// <summary>Play is shown, pressed by the recording.</summary>
+    private sealed class Playing : Engine.Actors.Components.State<DemoMode>
+    {
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<DemoMode> Step(DemoMode owner)
+        {
+            if (owner._played == 0)
+                owner.Session.Darkness.Show(0);
+            owner._played++;
+            GameMode next = owner.PlayUpdate();
+            // Nothing a demo leads to is followed but what the game says is still the demo.
+            if (!ReferenceEquals(next, owner) && !owner.StaysTheDemo(next))
+            {
+                owner._follows = owner.Over(cutShort: true, next: null);
+                return owner._part.Current;
+            }
+
+            // Its first update of play listens for nothing; on the others anything pressed ends it, the pointer too.
+            if (owner._played > 1 && owner.WasPressed)
+            {
+                owner.Leave(cancelled: true);
+                return owner._part.Current;
+            }
+
+            // It plays one update and then for as long as it lasts; a recording that ends sooner presses nothing more.
+            owner._follows = next;
+            return owner._played > owner._lasts ? new Holding(owner._holds) : owner._part.Current;
+        }
+    }
+
+    /// <summary>Its last picture is held, nothing of the room taking a turn.</summary>
+    /// <param name="updates">The updates it is held.</param>
+    private sealed class Holding(int updates) : Engine.Actors.Components.State<DemoMode>
+    {
+        /// <summary>The updates left of it.</summary>
+        public int Left { get; private set; } = updates;
+
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<DemoMode> Step(DemoMode owner)
+        {
+            if (owner.WasPressed)
+                owner.Leave(cancelled: true);
+            else if (--Left == 0)
+                owner.Leave(cancelled: false);
+            return owner._part.Current;
+        }
+    }
+
+    /// <summary>The screen is black again: until the last black update what follows is chosen; on the last it follows.</summary>
+    /// <param name="updates">The updates the screen is black for.</param>
+    /// <param name="cancelled">Whether a press ended the demo, after which the next of its set does not follow.</param>
+    private sealed class Leaving(int updates, bool cancelled) : Engine.Actors.Components.State<DemoMode>
+    {
+        private int _left = updates;
+
+        /// <summary>The demo that follows it in its set, chosen on its black updates; null after the last of a set.</summary>
+        private string? _next;
+
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<DemoMode> Step(DemoMode owner)
+        {
+            if (--_left > 0)
+            {
+                if (!cancelled && owner.IsOfASet)
+                    _next = owner._schedule!.AfterDemo();
                 return this;
+            }
 
-            case Part.Playing:
-                if (_played == 0)
-                    Session.Darkness.Show(0);
-                _played++;
-                GameMode next = base.Step(Session.Schemes.IntentsOfRecorded(_recording.Next(), RecordedIn));
-
-                // Nothing a demo leads to is followed but what the game says is still the demo.
-                if (!ReferenceEquals(next, this) && !StaysTheDemo(next))
-                    return Over(cutShort: true, next: null);
-
-                // Its first update of play listens for nothing; on the others anything pressed ends it, the pointer too.
-                if (_played > 1 && (input.AnyPressed || input.Pointer.Pressed))
-                {
-                    Leave(cancelled: true);
-                    return this;
-                }
-
-                // It plays one update and then for as long as it lasts; a recording that ends sooner presses nothing more.
-                if (_played > _lasts)
-                    (_part, _left) = (Part.Holding, _holds);
-                return next;
-
-            case Part.Holding:
-                // Its last picture is held, nothing of the room taking a turn.
-                if (input.AnyPressed || input.Pointer.Pressed)
-                    Leave(cancelled: true);
-                else if (--_left == 0)
-                    Leave(cancelled: false);
-                return this;
-
-            default:
-                // Until the last black update what follows is chosen; on the last it follows.
-                if (--_left > 0)
-                {
-                    if (!_cancelled && IsOfASet)
-                        _next = Session.Service<DemoSchedule>().AfterDemo();
-                    return this;
-                }
-
-                return _cancelled ? Over(cutShort: true, next: null) : Over(cutShort: false, _next);
+            owner._follows = cancelled ? owner.Over(cutShort: true, next: null) : owner.Over(cutShort: false, _next);
+            return this;
         }
     }
 
@@ -181,7 +218,7 @@ public abstract partial class DemoMode : PlayingMode
     /// <param name="cancelled">Whether a press ended it, after which the next demo of its set does not follow.</param>
     private void Leave(bool cancelled)
     {
-        (_part, _left, _cancelled) = (Part.Leaving, _leaves, cancelled);
+        _part.ChangeTo(new Leaving(_leaves, cancelled));
         Session.Darkness.Show(Session.Darkness.Levels);
     }
 }

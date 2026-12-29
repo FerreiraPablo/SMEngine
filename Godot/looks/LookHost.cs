@@ -121,7 +121,7 @@ public sealed partial class LookHost : Node2D
     public static LookHost Of(Room room)
     {
         ArgumentNullException.ThrowIfNull(room);
-        ContentLibrary content = room.Session.Content;
+        ContentLibrary content = room.PlainContent;
         var seen = new SeenRoom(room);
         var looks = new List<LiveLook>();
         List<(string File, LookData Data)>? ofMessages = null;
@@ -161,7 +161,7 @@ public sealed partial class LookHost : Node2D
     {
         get
         {
-            ContentLibrary content = _room.Session.Content;
+            ContentLibrary content = _room.PlainContent;
             if (_ofMessagesAt != content.Layings)
             {
                 List<(string File, LookData Data)> found = [.. LookFile.In(content).Select(file => (file, content.Data<LookData>(file))).Where(static look => look.Item2.Of == LookOf.Message)];
@@ -706,7 +706,7 @@ public sealed partial class LookHost : Node2D
     /// <param name="room">The room in play, the player in it.</param>
     private static Given GivenOf(Room room)
     {
-        Engine.Shared.PixelRect shown = room.Session.Shown.RectOf(room.Session.Camera);
+        Engine.Shared.PixelRect shown = room.Shown.RectOf(room.Camera);
         var view = new Rect2(shown.Left, shown.Top, shown.Width, shown.Height);
         var whole = new Rect2(0, 0, room.Terrain.WidthInPixels, room.Terrain.HeightInPixels);
         Engine.Shared.PixelRect body = room.Player.BodyRect;
@@ -716,8 +716,8 @@ public sealed partial class LookHost : Node2D
             new Vector4(body.Left, body.Top, body.Width, body.Height),
             new Vector2((float)room.Player.Velocity.X.ToNumber(), (float)room.Player.Velocity.Y.ToNumber()),
             room.Liquid is { LiesBelowRoom: false } liquid ? (float)liquid.Surface.ToNumber() : -1,
-            room.Session.Light.Left,
-            room.Session.Light.Shining), view, whole);
+            room.Light.Left,
+            room.Light.Shining), view, whole);
     }
 
     /// <summary>A part of a thing kept while its thing stands, as the host has settled it: what it is the part of as a look sees it, what makes the game's own and what lets go of it.</summary>

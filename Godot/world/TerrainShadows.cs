@@ -61,7 +61,7 @@ public partial class TerrainShadows : Node2D
         SetProcess(false);
         if (GetParent()?.GetParent() is not Room room)
             return;
-        _castsIn = room.Session.Light;
+        _castsIn = room.Light;
         _castsIn.Cast(Outlines);
     }
 

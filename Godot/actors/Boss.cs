@@ -63,6 +63,6 @@ public abstract partial class Boss : Enemy
     {
         ArgumentNullException.ThrowIfNull(music);
         if (music.Length > 0)
-            Room.Session.Sounds.RequestMusic(music);
+            Room.Sounds.RequestMusic(music);
     }
 }

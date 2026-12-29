@@ -34,12 +34,16 @@ public partial class Liquid : Node2D, IPlaced, ITriggerTarget, Engine.Looks.IDra
     [Export]
     public double MoveSpeed
     {
-        get => _moveSpeed;
-        set => (_moveSpeed, _speedSpent) = (value, false);
+        get => _moveSpeed.ToNumber();
+        set => MoveAt(Pixels.FromNumber(value));
     }
 
-    /// <summary>The speed last given, in pixels an update; it keeps its number when it has been spent.</summary>
-    private double _moveSpeed = 1;
+    /// <summary>The speed last given, an update; it is kept when it has been spent.</summary>
+    private Pixels _moveSpeed = Pixels.FromWhole(1);
+
+    /// <summary>Gives the surface a speed, which it has from then on: how far it moves each update while rising or falling.</summary>
+    /// <param name="speed">The speed, an update.</param>
+    public void MoveAt(Pixels speed) => (_moveSpeed, _speedSpent) = (speed, false);
 
     /// <summary>Whether the speed it has brought the surface where it was heading, and so moves it no more.</summary>
     private bool _speedSpent;
@@ -94,11 +98,25 @@ public partial class Liquid : Node2D, IPlaced, ITriggerTarget, Engine.Looks.IDra
 
     /// <summary>How far the tide turns each update while the surface is above where it lies, in 256ths of a turn.</summary>
     [Export]
-    public double TideTurnAbove { get; set; } = 0.75;
+    public double TideTurnAbove
+    {
+        get => (double)_tideTurnAbove / TidePartsPerStep;
+        set => _tideTurnAbove = (int)Math.Round(value * TidePartsPerStep);
+    }
 
     /// <summary>How far the tide turns each update while the surface is at or below where it lies.</summary>
     [Export]
-    public double TideTurnBelow { get; set; } = 1.125;
+    public double TideTurnBelow
+    {
+        get => (double)_tideTurnBelow / TidePartsPerStep;
+        set => _tideTurnBelow = (int)Math.Round(value * TidePartsPerStep);
+    }
+
+    /// <summary>How many of the parts the tide's turning is counted in make one 256th of a turn.</summary>
+    private const int TidePartsPerStep = 256;
+
+    /// <summary>How far the tide turns each update above and below where the surface lies, in those parts: the numbers given, counted as they are read.</summary>
+    private int _tideTurnAbove = 192, _tideTurnBelow = 288;
 
     /// <summary>Whether its pictures move across as its type says they may.</summary>
     [Export]
@@ -117,21 +135,52 @@ public partial class Liquid : Node2D, IPlaced, ITriggerTarget, Engine.Looks.IDra
     /// <summary>The game's small rules of play, which say how it waits, where it begins and what sine its tide goes by.</summary>
     private Core.PlayRules _rules = Core.PlayRules.Plain;
 
-    /// <summary>Where a rise or fall has got to.</summary>
-    private enum Motion
-    {
-        /// <summary>It is going nowhere. With somewhere to go and a speed to go at, an update only begins its wait.</summary>
-        Dormant,
-
-        /// <summary>It counts its wait down, an update at a time, and moves from the update after the count runs out.</summary>
-        Waiting,
-
-        /// <summary>It moves toward where it is heading, and is dormant again once it arrives.</summary>
-        Moving,
-    }
+    /// <summary>Where its rise or fall has got to now; none until it is first asked, while it is going nowhere.</summary>
+    private Engine.Actors.Components.StateMachine<Liquid>? _motion;
 
     /// <summary>Where its rise or fall has got to now.</summary>
-    private Motion _motion;
+    private Engine.Actors.Components.StateMachine<Liquid> Motion => _motion ??= new Engine.Actors.Components.StateMachine<Liquid>(this, new Dormant());
+
+    /// <summary>It is going nowhere. With somewhere to go and a speed to go at, an update only begins its wait: nothing moves on it.</summary>
+    private sealed class Dormant : Engine.Actors.Components.State<Liquid>
+    {
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<Liquid> Step(Liquid owner)
+        {
+            if (owner._speedSpent || owner._moveSpeed <= Pixels.Zero || owner._level.Whole == owner._target.Whole)
+                return this;
+            owner._goesDown = owner._target.Whole > owner._level.Whole;
+            return new Waiting();
+        }
+    }
+
+    /// <summary>It counts its wait down, an update at a time, and moves from the update after the count runs out.</summary>
+    private sealed class Waiting : Engine.Actors.Components.State<Liquid>
+    {
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<Liquid> Step(Liquid owner)
+        {
+            // A wait of none is no wait, unless the game's rules give it a length.
+            if (owner._waiting == 0)
+                owner._waiting = owner._rules.LiquidWaitOfNone;
+            if (owner._waiting > 0)
+                owner._waiting--;
+            return owner._waiting == 0 ? new Moving() : this;
+        }
+    }
+
+    /// <summary>It moves toward where it is heading, and is dormant again once it arrives, its speed spent.</summary>
+    private sealed class Moving : Engine.Actors.Components.State<Liquid>
+    {
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<Liquid> Step(Liquid owner)
+        {
+            if (!owner.Arrives())
+                return this;
+            owner._speedSpent = true;
+            return new Dormant();
+        }
+    }
 
     /// <summary>
     /// The count left of its wait. It is counted down before it is asked whether it has run out, round the end of a
@@ -204,7 +253,8 @@ public partial class Liquid : Node2D, IPlaced, ITriggerTarget, Engine.Looks.IDra
         int begins = StartsRaised ? HighSurface : LowSurface;
         _level = Pixels.FromWhole(begins) + _rules.LiquidBeginsBelowItsLine;
         _target = Pixels.FromWhole(SetsOffAtOnce ? (StartsRaised ? LowSurface : HighSurface) : begins);
-        (_motion, _speedSpent, _waiting, _tidePhase, _tide) = (Motion.Dormant, false, MoveDelay, 0, Pixels.Zero);
+        Motion.ChangeTo(new Dormant());
+        (_speedSpent, _waiting, _tidePhase, _tide) = (false, MoveDelay, 0, Pixels.Zero);
         _begun = false;
         IsAstir = false;
         Surface = _level;
@@ -234,13 +284,15 @@ public partial class Liquid : Node2D, IPlaced, ITriggerTarget, Engine.Looks.IDra
     /// and whose death drains it, each at another speed. The speed is the liquid's from then on.
     /// </summary>
     /// <param name="height">The height it heads for, above or below where it lies now.</param>
-    /// <param name="speed">How far it moves each update, in pixels; above zero whichever way it goes.</param>
-    /// <param name="delay">How many updates it counts before it moves; zero counts round the end of 65536, the longest wait.</param>
-    public void HeadFor(int height, double speed, int delay)
+    /// <param name="speed">How far it moves each update; above zero whichever way it goes.</param>
+    /// <param name="delay">How many updates it counts before it moves; a wait of none is as long as the game's rules give it (<see cref="Core.PlayRules.LiquidWaitOfNone"/>).</param>
+    public void HeadFor(int height, Pixels speed, int delay)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(speed);
+        if (speed <= Pixels.Zero)
+            throw new ArgumentOutOfRangeException(nameof(speed), speed, "A liquid heads somewhere at a speed above zero.");
         ArgumentOutOfRangeException.ThrowIfNegative(delay);
-        (MoveSpeed, _waiting, _target) = (speed, delay, Pixels.FromWhole(height));
+        MoveAt(speed);
+        (_waiting, _target) = (delay, Pixels.FromWhole(height));
         _goesDown = _target.Whole > _level.Whole;
     }
 
@@ -321,46 +373,17 @@ public partial class Liquid : Node2D, IPlaced, ITriggerTarget, Engine.Looks.IDra
             return false;
         }
 
-        IsAstir = _motion != Motion.Dormant;
-        switch (_motion)
-        {
-            case Motion.Dormant:
-                // With somewhere to go and a speed to go at it begins to wait; nothing moves on this update.
-                if (!_speedSpent && _moveSpeed > 0 && _level.Whole != _target.Whole)
-                {
-                    _goesDown = _target.Whole > _level.Whole;
-                    _motion = Motion.Waiting;
-                }
-
-                break;
-
-            case Motion.Waiting:
-                // A wait of none is no wait, unless the game counts it down before asking whether it has run out.
-                if (_rules.LiquidWaitOfNoneIsLongest)
-                    _waiting = (_waiting - 1) & 0xFFFF;
-                else if (_waiting > 0)
-                    _waiting--;
-                if (_waiting == 0)
-                    _motion = Motion.Moving;
-                break;
-
-            case Motion.Moving:
-                if (Arrives())
-                    (_speedSpent, _motion) = (true, Motion.Dormant);
-                break;
-
-            default:
-                throw new InvalidOperationException($"Undefined stage {_motion} of a liquid's motion.");
-        }
+        IsAstir = Motion.Current is not Dormant;
+        Motion.Step();
 
         if (TideReach > 0)
         {
             // The tide lifts the surface and lets it fall: the negative cosine of how far it has turned, taken at the
             // whole 256th of a turn it has reached, by the sine the game's rules have. It turns more slowly while lifted.
-            const int perStep = 256;
+            const int perStep = TidePartsPerStep;
             int angle = (_tidePhase / perStep) - (Turns.PerTurn / 4);
-            _tide = Pixels.FromWhole(TideReach * (_rules.LiquidTideByCoarseSine ? Turns.CoarseSine(angle) : Turns.Sine(angle))).Share(1, perStep);
-            int turn = (int)Math.Round((_tide.IsNegative ? TideTurnAbove : TideTurnBelow) * perStep);
+            _tide = Pixels.FromWhole(TideReach * _rules.LiquidTideSine(angle)).Share(1, perStep);
+            int turn = _tide.IsNegative ? _tideTurnAbove : _tideTurnBelow;
             _tidePhase = (_tidePhase + turn) % (Turns.PerTurn * perStep);
         }
 
@@ -375,7 +398,7 @@ public partial class Liquid : Node2D, IPlaced, ITriggerTarget, Engine.Looks.IDra
     /// </summary>
     private bool Arrives()
     {
-        Pixels step = Pixels.FromNumber(_moveSpeed);
+        Pixels step = _moveSpeed;
         Pixels moved = _goesDown ? _level + step : _level - step;
         bool arrived = _goesDown ? moved.Whole > _target.Whole : moved.Whole <= _target.Whole;
         _level = arrived ? Pixels.FromWhole(_target.Whole) : moved;

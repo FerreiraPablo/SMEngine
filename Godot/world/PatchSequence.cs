@@ -110,7 +110,7 @@ public sealed class PatchSequence
         if (patch.Length > 0)
             room.Terrain.ApplyPatch(patch);
         if (sound.Length > 0)
-            room.Session.Sounds.Request(sound);
+            room.Sounds.Request(sound);
         _wait = updates;
     }
 }

@@ -153,7 +153,7 @@ public partial class SurfaceEmission : Node2D
     public string GlowsWithColours { get; set; } = "";
 
     /// <summary>
-    /// Whether it gives off nothing while its enemy shows frozen (<see cref="Enemy.ShowsFrozenLook"/>): a see-through
+    /// Whether it gives off nothing while its enemy shows frozen (<see cref="IShowsFrozen.ShowsFrozenLook"/>): a see-through
     /// shell, which stays its own colour over the frozen blue of the body seen through it, and whose shine hid that
     /// blue; and the glow of the body within, which shone red over the blue, another glow following its colours shining
     /// then
@@ -508,7 +508,7 @@ public partial class SurfaceEmission : Node2D
         World.Room? room = null;
         bool dark = share <= 0 || GetParent() is IDarkened { IsDark: true } || (GlowsByMap && _of?.ShownMap(Map) is null) || _of is { Modulate.A: <= 0 } || ramp <= 0.02f
             || (GlowsWithColours.Length > 0 && _of?.ShowsColours(GlowsWithColours) != true)
-            || (DarkWhileFrozen && GetParent() is Enemy { ShowsFrozenLook: true })
+            || (DarkWhileFrozen && GetParent() is IShowsFrozen { ShowsFrozenLook: true })
             || (GivesWay && _of is { } yielding && OtherLightsRoom(yielding))
             || (room = FindRoom())?.Session.Light.Shows(World.Look.Lighting) == false;
         // A faint glow is dark where its visual's other glows show all of the picture.
@@ -564,7 +564,7 @@ public partial class SurfaceEmission : Node2D
         // A glow that follows its picture's colours flashes as they do: with SOFT FLASHES, its light moves by a fifth of its
         // strength an update at most, going dark as gradually as it came, and its colour a fifth of a full channel.
         if (FollowsColours && room is not null)
-            strength = _steady.Energy(room.Session.Light, room.Session.PlayedUpdates, strength, Math.Max(Strength * share, strength));
+            strength = _steady.Energy(room.Light, room.PlayedUpdates, strength, Math.Max(Strength * share, strength));
         // A glow that lights nothing has no light to shape: the picture of one, made for every picture it shows, cost a
         // frame's time each (#4326).
         if (strength <= 0)
@@ -576,7 +576,7 @@ public partial class SurfaceEmission : Node2D
         // A mirrored picture throws its light mirrored: the shape, and where what glows lies in it.
         (ImageTexture shape, Color colour, Vector2 glowAt) = visual.ShownMirrored ? World.GlowLight.MirroredShapeOf(surface) : World.GlowLight.ShapeOf(surface);
         if (FollowsColours)
-            colour = room is not null ? _steady.Colour(room.Session.Light, room.Session.PlayedUpdates, followed) : followed;
+            colour = room is not null ? _steady.Colour(room.Light, room.PlayedUpdates, followed) : followed;
         PointLight2D light = Lights.Of(shape);
         if (BlockedBy.Count > 0)
             light.ShadowItemCullMask |= BlocksLight.OwnGlowMask;

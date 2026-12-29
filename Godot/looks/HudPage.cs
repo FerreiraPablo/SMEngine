@@ -14,12 +14,3 @@ namespace Engine.Looks;
 /// <param name="View">All of the display, which the stage it is shown on fills in.</param>
 [ModRecord("hud_page")]
 public sealed record HudPage(string Name, IReadOnlyList<HudLine> Lines, double ShownFor, double? Within, double? EndingFor, LookRect? View = null);
-
-/// <summary>A line of a page of words (<see cref="HudPage"/>).</summary>
-/// <param name="X">How far across its left edge is.</param>
-/// <param name="Y">How far down its top edge is.</param>
-/// <param name="Width">How wide it is.</param>
-/// <param name="Height">How high it is.</param>
-/// <param name="From">How many updates after the page began to be shown the line begins to be written.</param>
-[ModRecord("hud_line")]
-public sealed record HudLine(double X, double Y, double Width, double Height, double From);

@@ -48,7 +48,7 @@ public partial class ChasingLiquid : RoomSequence
             (_moving, _passed, _idle) = (false, 0, Needs.Length > 0 && !room.Player.Inventory.Collected(Needs));
             // The liquid is given its speed, toward the height and after the wait its room gives it.
             if (!_idle)
-                liquid.HeadFor(liquid.HighSurface, StartSpeed, liquid.MoveDelay);
+                liquid.HeadFor(liquid.HighSurface, Pixels.FromNumber(StartSpeed), liquid.MoveDelay);
             return false;
         }
 
@@ -71,7 +71,7 @@ public partial class ChasingLiquid : RoomSequence
             return false;
         if (liquid.Surface.Whole > rise.Y)
             liquid.PutAt(rise.Y);
-        liquid.MoveSpeed = rise.Z / 256.0;
+        liquid.MoveAt(Pixels.FromWhole(rise.Z).Share(1, 256));
         _passed++;
         return false;
     }

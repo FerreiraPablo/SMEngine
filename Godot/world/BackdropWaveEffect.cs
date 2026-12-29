@@ -11,7 +11,7 @@ namespace Engine.World;
 /// or further down. Like every room effect it is stepped before the player and the enemies act, and it affects play
 /// in no way.
 /// </summary>
-public partial class BackdropWaveEffect : RoomEffect
+public partial class BackdropWaveEffect : RoomEffect, IStepsAsUpdateOpens
 {
     /// <summary>The data file of its wave.</summary>
     [Export(PropertyHint.File)]
@@ -36,7 +36,7 @@ public partial class BackdropWaveEffect : RoomEffect
     }
 
     /// <inheritdoc/>
-    protected override void OnStep(Room room)
+    public void StepAsUpdateOpens(Room room)
     {
         BackdropWaveSteps steps = Steps;
 

@@ -127,16 +127,16 @@ public partial class CuedProjectile : ValuedProjectile<CuedProjectileValues>
                 Position += parts.Offset(1);
                 break;
             case "scatter":
-                Position += room.Session.Random.Scatter(parts.Whole(1), parts.Whole(2), parts.Whole(3), parts.Whole(4));
+                Position += room.Random.Scatter(parts.Whole(1), parts.Whole(2), parts.Whole(3), parts.Whole(4));
                 break;
             case "sometimes":
                 // One time in four: when the number drawn lies in the top quarter of its range, its two highest digits.
-                if (room.Session.Random.Draw().Part(14, 2) == 3)
+                if (room.Random.Draw().Part(14, 2) == 3)
                     PlayTimeline(parts[1]);
                 break;
             case "sound":
                 // All that follows the cue's name is the sound's, a priority it says after a colon of its own too.
-                room.Session.Sounds.Request(cue["sound:".Length..], channel: "enemies", from: this);
+                room.Sounds.Request(cue["sound:".Length..], channel: "enemies", from: this);
                 break;
             default:
                 OnOwnCue(room, parts);

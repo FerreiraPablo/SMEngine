@@ -13,12 +13,13 @@ namespace Engine.World;
 ///   "damage_hundredths": 50, "damage_cancelled_by": ["diving suit"],
 ///   "surface": { "steps": [ { "picture": "liquids/{graphics}/lava_surface_0.png", "updates": 13 } ], "loops_to": 0 },
 ///   "body": { "steps": [ { "picture": "liquids/{graphics}/lava_body_0.png", "updates": 13 } ], "loops_to": 0 },
-///   "blend": "add", "drift": 0 }
+///   "blend": "add", "drift": 0, "boils": "thick" }
 /// </code>
 /// "surface" is the timeline of the strip drawn along its surface, whose offset says how far above the surface the
 /// strip's picture starts, and "body" that of the picture tiled under the strip to the bottom of the view; both are needed to draw it, and a liquid with neither is not drawn. "blend" says
 /// how they are drawn over the room, as an overlay's does. "drift" is how far they move across each update in a
-/// room whose liquid drifts.
+/// room whose liquid drifts. "boils" says which look of a hot liquid it has where a room draws it boiling
+/// (<see cref="Boiling"/>), and is left out of a liquid that does not boil.
 /// </remarks>
 public sealed class LiquidType
 {
@@ -61,6 +62,9 @@ public sealed class LiquidType
     /// <summary>The sound of something coming out through its surface, by name; empty for none.</summary>
     public string SplashOutSound { get; private init; } = "";
 
+    /// <summary>Which look of a hot liquid it has where it is drawn boiling ("boils"); null for a liquid that does not boil.</summary>
+    public Boiling? Boils { get; private init; }
+
     /// <summary>The kind of liquid the data file at <paramref name="path"/> writes.</summary>
     /// <param name="content">The library the file is read through, with any mods laid over it.</param>
     /// <param name="path">The file's path in the assets, which an error names.</param>
@@ -93,6 +97,7 @@ public sealed class LiquidType
             SplashEffect = data.Splash ?? "",
             SplashSound = data.SplashSound ?? "",
             SplashOutSound = data.SplashOutSound ?? "",
+            Boils = data.Boils,
         };
         if ((type.Surface is null) != (type.Body is null))
             throw new InvalidDataException($"The liquid {data.Name} gives one of a surface and a body, and a liquid is drawn with both or neither.");

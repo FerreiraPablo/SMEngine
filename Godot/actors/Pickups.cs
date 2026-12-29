@@ -39,8 +39,8 @@ public static class Pickups
         if (drop is null)
         {
             // A drop that comes to nothing still holds the place found for it, for the pause of a spent drop.
-            if (room.Session.Definition.SpentDropUpdates > 0)
-                room.Spawn(Effect.HoldingPlace(at, room.Session.Definition.SpentDropUpdates));
+            if (room.Definition.SpentDropUpdates > 0)
+                room.Spawn(Effect.HoldingPlace(at, room.Definition.SpentDropUpdates));
             return null;
         }
 
@@ -61,8 +61,8 @@ public static class Pickups
         ArgumentNullException.ThrowIfNull(room);
         ArgumentNullException.ThrowIfNull(table);
         Inventory inventory = room.Player.Inventory;
-        string? drop = table.Roll(room.Session.Random, inventory, file => PickupType.Read(room.Content, file).IsUsefulTo(inventory),
-            room.Session.Definition.PlayRules.DropRollOfNoneDrawnAgain);
-        return drop is null ? null : room.Session.Definition.DropLeft(room.Session, PickupType.Read(room.Content, drop));
+        string? drop = table.Roll(room.Random, inventory, file => PickupType.Read(room.Content, file).IsUsefulTo(inventory),
+            room.Definition.PlayRules.DropRollOfNoneDrawnAgain);
+        return drop is null ? null : room.Definition.DropLeft(room.Session, PickupType.Read(room.Content, drop));
     }
 }

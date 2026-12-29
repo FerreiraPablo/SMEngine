@@ -12,9 +12,6 @@ namespace Engine.Core;
 /// </remarks>
 public sealed class DemoSchedule : ISessionService
 {
-    /// <summary>The data file of what the title shows, as the game has it, its sets of demos among it (TitleData).</summary>
-    public const string TitleDataFile = "menus/title.json";
-
     /// <summary>The sets the title last gave, each the files of its demos in order; none until it is first left alone.</summary>
     private IReadOnlyList<IReadOnlyList<string>> _sets = [];
 

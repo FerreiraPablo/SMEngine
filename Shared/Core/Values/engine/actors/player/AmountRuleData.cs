@@ -40,37 +40,3 @@ public sealed partial class AmountRuleData
     /// <summary>The condition the player is kept in while it would drain and there is none left, by its name in their values; none for none.</summary>
     public string? EmptyCondition { get; set; }
 }
-
-/// <summary>A rule's numbers while the player can do something.</summary>
-[Engine.Json.JsonSerializable]
-public sealed partial class AmountRuleNumbersData
-{
-    /// <summary>What the player must be able to do for these to stand, by its name in the inventory.</summary>
-    public string Needs { get; set; } = "";
-
-    /// <summary>How much is taken each time it drains; none for the rule's own.</summary>
-    public int? Drain { get; set; }
-
-    /// <summary>How many updates of draining pass from one taking to the next; none for the rule's own.</summary>
-    public int? DrainEvery { get; set; }
-
-    /// <summary>How much is put back each time it fills; none for the rule's own.</summary>
-    public int? Fill { get; set; }
-
-    /// <summary>How many updates of filling pass from one putting back to the next; none for the rule's own.</summary>
-    public int? FillEvery { get; set; }
-}
-
-/// <summary>The hit a player takes while an amount would drain and there is none left.</summary>
-[Engine.Json.JsonSerializable]
-public sealed partial class AmountEmptyHitData
-{
-    /// <summary>How much damage it does.</summary>
-    public int Damage { get; set; }
-
-    /// <summary>The kinds it carries, by name.</summary>
-    public List<string> Kinds { get; set; } = [];
-
-    /// <summary>How many updates with none left pass from one hit to the next; none for a hit every update.</summary>
-    public int? Every { get; set; }
-}

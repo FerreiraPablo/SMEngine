@@ -5,8 +5,9 @@ namespace Engine.World;
 /// <summary>
 /// A room-wide condition: something true of the whole room, such as heat. It owns its look, and reports that it is
 /// active and any ongoing damage it does. It never reaches into the player or enemies; they ask the room and apply
-/// what it reports to themselves. It can be told to "start" and "stop". The room steps it as an update
-/// opens, before anyone acts, unless its kind takes its step as the update ends (<see cref="StepsAsUpdateEnds"/>).
+/// what it reports to themselves. It can be told to "start" and "stop". A kind with a step to take says in which
+/// part of the room's update it takes it: as the update opens, before anyone acts (<see cref="IStepsAsUpdateOpens"/>), or as it
+/// ends (<see cref="IStepsAsUpdateEnds"/>).
 /// </summary>
 public abstract partial class RoomEffect : Node2D, IPlaced, ITriggerTarget
 {
@@ -53,28 +54,6 @@ public abstract partial class RoomEffect : Node2D, IPlaced, ITriggerTarget
     /// <summary>Called once as the room is set up.</summary>
     /// <param name="room">The room it is a condition of, whose terrain and player are there already.</param>
     protected virtual void OnSetup(Room room)
-    {
-    }
-
-    /// <summary>
-    /// Whether the effect takes its step as an update ends, once everything that may start it or tell it something
-    /// has run, and so shows on that same update what it was told. Unless its kind says so, an effect takes its step
-    /// as an update opens, before anyone acts: started or told something during an update, it first shows it on the
-    /// next.
-    /// </summary>
-    protected internal virtual bool StepsAsUpdateEnds => false;
-
-    /// <summary>Runs one update of the effect while it is active.</summary>
-    /// <param name="room">The room stepping it, handed on to <see cref="OnStep"/>.</param>
-    internal void Step(Room room)
-    {
-        if (IsActive)
-            OnStep(room);
-    }
-
-    /// <summary>Called each update while the effect is active.</summary>
-    /// <param name="room">The room it is a condition of, for a kind that asks its session or its view as it steps.</param>
-    protected virtual void OnStep(Room room)
     {
     }
 

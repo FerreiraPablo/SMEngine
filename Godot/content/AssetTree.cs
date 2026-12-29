@@ -231,14 +231,14 @@ internal sealed class AssetTree
         }
     }
 
-    /// <summary>The values a data file gives of its own, parsed; an empty object for a file whose JSON is no object.</summary>
+    /// <summary>The values a data file gives of its own, parsed.</summary>
     /// <param name="path">The file's path in the tree.</param>
-    /// <exception cref="ContentException">It is not JSON.</exception>
+    /// <exception cref="ContentException">It is not JSON, or its JSON is no object.</exception>
     private JsonObject Parsed(string path)
     {
         try
         {
-            return JsonValue.Parse(_given[path]) as JsonObject ?? new JsonObject();
+            return JsonValue.Parse(_given[path]) as JsonObject ?? throw Wrong(path, "", "A data file made from another is an object, and this one's JSON is not.");
         }
         catch (JsonReadException exception)
         {

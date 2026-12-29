@@ -15,10 +15,7 @@ public sealed class EquipmentMovesChecks
     ];
 
     /// <summary>Running values a slope changes: no faster than the plain run on the level, and up to 5 down a slope.</summary>
-    private static MoveValues Rolling(MoveValues plain) => new()
-    {
-        Acceleration = plain.Acceleration, TopSpeed = plain.TopSpeed, Deceleration = plain.Deceleration, SlopeAcceleration = 0.25, SlopeTopSpeed = 5,
-    };
+    private static MoveValues Rolling(MoveValues plain) => plain with { SlopeGain = Pixels.FromNumber(0.25), SlopeLimit = Pixels.FromWhole(5) };
 
     /// <summary>The values a medium gives for what the player can do stand in place of the state's own while they can do it, and no longer.</summary>
     [Check]
@@ -26,7 +23,7 @@ public sealed class EquipmentMovesChecks
     {
         using var world = new StandInWorld(Hill).StartAt(24, 64).Setup();
         MoveValues plain = world.Player.Moves(PlayerState.RunningMoves);
-        var skating = new MoveValues { Acceleration = 0.5, TopSpeed = plain.TopSpeed + 2, Deceleration = 0.03125 };
+        var skating = new MoveValues(Pixels.FromNumber(0.5), plain.Top + Pixels.FromWhole(2), Pixels.FromNumber(0.03125));
         world.Player.Medium.MovesWith.Add(("skates", new() { [PlayerState.RunningMoves] = skating }));
 
         Expect.True(ReferenceEquals(plain, world.Player.Moves(PlayerState.RunningMoves)), "without the skates the run's own values stand");
@@ -68,7 +65,7 @@ public sealed class EquipmentMovesChecks
     public void ValuesASlopeChangesGainSpeedGoingDownIt()
     {
         using var level = new StandInWorld(Hill).StartAt(24, 64).Setup();
-        double top = level.Player.Moves(PlayerState.RunningMoves).TopSpeed;
+        double top = level.Player.Moves(PlayerState.RunningMoves).Top.ToNumber();
 
         (double plain, bool plainMet) = RunDownTheHill(rolling: false);
         (double rolled, bool rolledMet) = RunDownTheHill(rolling: true);

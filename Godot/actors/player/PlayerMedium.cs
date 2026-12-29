@@ -1,6 +1,5 @@
 using Engine.Content;
 using Engine.Shared;
-using Godot;
 
 namespace Engine.Actors;
 
@@ -18,54 +17,42 @@ namespace Engine.Actors;
 ///          "speeds": { "bounce": 1 }, "picture_hold": 3 }
 /// </code>
 /// </remarks>
-[GlobalClass]
-public partial class PlayerMedium : Resource
+public sealed class PlayerMedium
 {
     /// <summary>The name of air, the medium the player is in when no liquid hinders them.</summary>
     public const string Air = "air";
 
     /// <summary>The medium's name: "air", or the name of a liquid type.</summary>
-    [Export]
     public string MediumName { get; set; } = Air;
 
-    /// <summary>The downward speed gained each update while in the air or sinking, as a number of pixels.</summary>
-    [Export]
-    public double Gravity { get; set; } = 0.125;
+    /// <summary>The downward speed gained each update while in the air or sinking.</summary>
+    public Pixels Gravity { get; set; } = Pixels.FromNumber(0.125);
 
     /// <summary>The fastest the player falls.</summary>
-    [Export]
-    public double FallSpeedLimit { get; set; } = 5;
+    public Pixels FallSpeedLimit { get; set; } = Pixels.FromNumber(5);
 
     /// <summary>The upward speed a jump starts with.</summary>
-    [Export]
-    public double JumpSpeed { get; set; } = 4.5;
+    public Pixels JumpSpeed { get; set; } = Pixels.FromNumber(4.5);
 
     /// <summary>The upward speed a jump starts with while the player's jump-boosting equipment is switched on.</summary>
-    [Export]
-    public double BoostedJumpSpeed { get; set; } = 4.5;
+    public Pixels BoostedJumpSpeed { get; set; } = Pixels.FromNumber(4.5);
 
     /// <summary>The upward speed a wall jump starts with.</summary>
-    [Export]
-    public double WallJumpSpeed { get; set; } = 4;
+    public Pixels WallJumpSpeed { get; set; } = Pixels.FromNumber(4);
 
     /// <summary>The upward speed a wall jump starts with while the player's jump-boosting equipment is switched on.</summary>
-    [Export]
-    public double BoostedWallJumpSpeed { get; set; } = 4;
+    public Pixels BoostedWallJumpSpeed { get; set; } = Pixels.FromNumber(4);
 
     /// <summary>The upward speed a hit knocks the player back with.</summary>
-    [Export]
-    public double KnockbackUpSpeed { get; set; } = 2;
+    public Pixels KnockbackUpSpeed { get; set; } = Pixels.FromNumber(2);
 
     /// <summary>The move values of each thing the player can be doing, by the state's name.</summary>
-    [Export]
-    public Godot.Collections.Dictionary<string, MoveValues> Moves { get; set; } = [];
+    public Dictionary<string, MoveValues> Moves { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Any further speeds a game's own states use in this medium, by name.</summary>
-    [Export]
-    public Godot.Collections.Dictionary<string, double> Speeds { get; set; } = [];
+    public Dictionary<string, Pixels> Speeds { get; } = new(StringComparer.Ordinal);
 
     /// <summary>How many updates longer the medium holds each picture of the player's timed changes; nought in a medium that holds them no longer.</summary>
-    [Export]
     public int PictureHold { get; set; }
 
     /// <summary>
@@ -106,8 +93,8 @@ public partial class PlayerMedium : Resource
     /// <param name="name">The name the game's data gives it, as "bounce".</param>
     /// <exception cref="InvalidOperationException">The medium has no speed of that name.</exception>
     public Pixels Speed(string name) =>
-        Speeds.TryGetValue(name, out double speed)
-            ? Pixels.FromNumber(speed)
+        Speeds.TryGetValue(name, out Pixels speed)
+            ? speed
             : throw new InvalidOperationException($"The player's medium \"{MediumName}\" has no speed named \"{name}\".");
 
     /// <summary>
@@ -123,10 +110,10 @@ public partial class PlayerMedium : Resource
             KnockbackUpSpeed = KnockbackUpSpeed, PictureHold = PictureHold,
         };
         foreach ((string state, MoveValues values) in Moves)
-            copy.Moves[state] = values.Copied();
+            copy.Moves[state] = values;
         foreach ((string ability, Dictionary<string, MoveValues> moves) in MovesWith)
-            copy.MovesWith.Add((ability, moves.ToDictionary(move => move.Key, move => move.Value.Copied())));
-        foreach ((string name, double speed) in Speeds)
+            copy.MovesWith.Add((ability, moves.ToDictionary(move => move.Key, move => move.Value)));
+        foreach ((string name, Pixels speed) in Speeds)
             copy.Speeds[name] = speed;
         return copy;
     }
@@ -138,8 +125,7 @@ public partial class PlayerMedium : Resource
     public static PlayerMedium Plain()
     {
         var medium = new PlayerMedium();
-        MoveValues Values(double acceleration, double top, double deceleration) =>
-            new() { Acceleration = acceleration, TopSpeed = top, Deceleration = deceleration };
+        static MoveValues Values(double acceleration, double top, double deceleration) => MoveValues.Of(acceleration, top, deceleration);
         medium.Moves[PlayerState.StandingMoves] = Values(0.25, 0, 0.5);
         medium.Moves[PlayerState.RunningMoves] = Values(0.25, 2, 0.5);
         medium.Moves[PlayerState.TurningMoves] = Values(0.25, 0, 0.5);
@@ -157,27 +143,27 @@ public partial class PlayerMedium : Resource
 
     /// <summary>The medium named <paramref name="name"/> that <paramref name="data"/> writes.</summary>
     /// <param name="name">"air", or the name of a liquid type.</param>
-    /// <param name="data">Its values; a jump's other speeds left out are the plain jump's, and a knockback's left out is none.</param>
+    /// <param name="data">Its values, each number of pixels turned into an exact speed here, as it is read; a jump's other speeds left out are the plain jump's, and a knockback's left out is none.</param>
     public static PlayerMedium From(string name, PlayerMediumData data)
     {
         ArgumentNullException.ThrowIfNull(data);
         var medium = new PlayerMedium
         {
             MediumName = name,
-            Gravity = data.Gravity,
-            FallSpeedLimit = data.FallSpeedLimit,
-            JumpSpeed = data.JumpSpeed,
-            WallJumpSpeed = data.WallJumpSpeed ?? data.JumpSpeed,
-            KnockbackUpSpeed = data.KnockbackUpSpeed ?? 0,
+            Gravity = Pixels.FromNumber(data.Gravity),
+            FallSpeedLimit = Pixels.FromNumber(data.FallSpeedLimit),
+            JumpSpeed = Pixels.FromNumber(data.JumpSpeed),
+            WallJumpSpeed = Pixels.FromNumber(data.WallJumpSpeed ?? data.JumpSpeed),
+            KnockbackUpSpeed = Pixels.FromNumber(data.KnockbackUpSpeed ?? 0),
         };
-        medium.BoostedJumpSpeed = data.BoostedJumpSpeed ?? medium.JumpSpeed;
-        medium.BoostedWallJumpSpeed = data.BoostedWallJumpSpeed ?? medium.WallJumpSpeed;
+        medium.BoostedJumpSpeed = data.BoostedJumpSpeed is { } boosted ? Pixels.FromNumber(boosted) : medium.JumpSpeed;
+        medium.BoostedWallJumpSpeed = data.BoostedWallJumpSpeed is { } boostedOffWall ? Pixels.FromNumber(boostedOffWall) : medium.WallJumpSpeed;
         foreach ((string state, MoveData values) in data.Moves)
             medium.Moves[state] = MoveValues.From(values);
         foreach ((string ability, Dictionary<string, MoveData> moves) in data.MovesWith ?? [])
             medium.MovesWith.Add((ability, moves.ToDictionary(move => move.Key, move => MoveValues.From(move.Value))));
         foreach ((string speed, double value) in data.Speeds ?? [])
-            medium.Speeds[speed] = value;
+            medium.Speeds[speed] = Pixels.FromNumber(value);
         if (data.PictureHold is { } hold)
             medium.PictureHold = hold;
         return medium;

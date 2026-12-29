@@ -35,7 +35,7 @@ public partial class ScrollPassageMode : GameMode
         ArgumentNullException.ThrowIfNull(exit);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(step);
         (_playing, _from, _step) = (playing, new ExitRef(playing.Room.Scene, exit.Name), step);
-        _way = SideOf(exit.Area, playing.Room.Session.Camera.View);
+        _way = SideOf(exit.Area, playing.Room.Camera.View);
     }
 
     /// <summary>The way the view slides: one pixel's worth across or down, toward the side the way out lay on.</summary>

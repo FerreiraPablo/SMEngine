@@ -41,12 +41,6 @@ public abstract partial class RoomSequence : Node, IPlaced, ITriggerTarget
     /// </summary>
     public virtual Stopped Stops => Stopped.Nothing;
 
-    /// <summary>
-    /// Whether the sequence plays before the view follows the player, and not after: one that moves the player so
-    /// that the view follows the move on the same update says so.
-    /// </summary>
-    public virtual bool PlaysBeforeView => false;
-
     /// <summary>The room it was set up in; null before.</summary>
     private Room? _room;
 
@@ -113,7 +107,7 @@ public abstract partial class RoomSequence : Node, IPlaced, ITriggerTarget
             return;
         IsRunning = false;
         if (RememberedAs.Length > 0)
-            room.Session.Progress.Record(RememberedAs);
+            room.Progress.Record(RememberedAs);
     }
 
     /// <summary>

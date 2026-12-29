@@ -89,7 +89,7 @@ public partial class BoilingLiquid : Node2D, IPlaced, Engine.Looks.IOnlyLook, En
     /// <summary>What the liquid is drawn with; null until it is ready, and with no colours until a frame is first drawn.</summary>
     private ShaderMaterial? _look;
 
-    /// <summary>Whether the liquid is lava, or acid; known once its colours are taken.</summary>
+    /// <summary>Whether the liquid boils thick, as lava, or thin, as acid (<see cref="LiquidType.Boils"/>); known once its colours are taken.</summary>
     private bool _isLava;
 
     /// <summary>The lamps along its surface, standing where the room's own pixels put them, so they do not slide with the view.</summary>
@@ -234,7 +234,7 @@ public partial class BoilingLiquid : Node2D, IPlaced, Engine.Looks.IOnlyLook, En
     }
 
     /// <summary>Whether the effects are drawn in depth (3D EFFECTS), as the liquid then is, by it or by a mod's look.</summary>
-    private bool InDepth => _room is { } room && room.Session.Light.Shows(Engine.World.Look.InDepth);
+    private bool InDepth => _room is { } room && room.Light.Shows(Engine.World.Look.InDepth);
 
     /// <summary>
     /// An update of the look clock: the player and the enemies are watched going through the liquid, whoever draws it,
@@ -259,17 +259,17 @@ public partial class BoilingLiquid : Node2D, IPlaced, Engine.Looks.IOnlyLook, En
     {
         if (_room is not { } room || signal.IsCue)
             return;
-        if (signal is { Name: Engine.Looks.LookSignals.PlayerBurned, Facts: Engine.Looks.BurnFacts { Source: "acid" } })
-            _burnedAt = room.Session.PlayedUpdates;
+        if (!_isLava && signal is { Name: Engine.Looks.LookSignals.PlayerBurned, Facts: Engine.Looks.BurnFacts burn } && burn.Source == _liquid?.Type.Name)
+            _burnedAt = room.PlayedUpdates;
         else if (signal.Name is Engine.Looks.LookSignals.PlayerEnteredLiquid or Engine.Looks.LookSignals.PlayerLeftLiquid && ReferenceEquals(room.Liquid, _liquid))
-            _stir?.Crossed(signal.Name == Engine.Looks.LookSignals.PlayerEnteredLiquid, room.Session.PlaySeconds);
+            _stir?.Crossed(signal.Name == Engine.Looks.LookSignals.PlayerEnteredLiquid, room.PlaySeconds);
     }
 
     /// <summary>Whether it draws <paramref name="thing"/>: the liquid it is the look of, once it is set up, with effects in depth switched on.</summary>
     /// <param name="thing">What is being drawn; null for nothing in particular.</param>
     [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(true, nameof(_liquid), nameof(_room), nameof(_look))]
     private bool DrawsLiquid(Engine.Looks.IDrawnByLook? thing) =>
-        _liquid is not null && _room is not null && _look is not null && ReferenceEquals(thing, _liquid) && _room.Session.Light.Shows(Engine.World.Look.InDepth);
+        _liquid is not null && _room is not null && _look is not null && ReferenceEquals(thing, _liquid) && _room.Light.Shows(Engine.World.Look.InDepth);
 
     /// <summary>
     /// Draws the liquid in place of the liquid it is the look of, with effects in depth switched on (#4630, #4640); any other
@@ -292,7 +292,7 @@ public partial class BoilingLiquid : Node2D, IPlaced, Engine.Looks.IOnlyLook, En
         {
             PixelRect body = room.Player.BodyRect;
             look.SetShaderParameter(PlayerUniform, new Vector4(body.Left, body.Top, body.Right, body.Bottom));
-            look.SetShaderParameter(BurningUniform, _burnedAt == room.Session.PlayedUpdates ? 1f : 0f);
+            look.SetShaderParameter(BurningUniform, _burnedAt == room.PlayedUpdates ? 1f : 0f);
             if (_solid is null)
                 AddChild(_solid = new Engine.Looks.LookSolid(room));
             _solid.GiveTo(look, ref _solidGiven);
@@ -308,7 +308,7 @@ public partial class BoilingLiquid : Node2D, IPlaced, Engine.Looks.IOnlyLook, En
         bool drawn = shown && _drewLiquid;
         _stir?.Settle(_drewSplash);
         if (drawn && _look is { } look && _room is { } room)
-            _stir?.Hand(look, IsSteady, room.Session.PlaySeconds);
+            _stir?.Hand(look, IsSteady, room.PlaySeconds);
         if (Visible != shown)
             Visible = shown;
         if (_drawn.Visible != drawn)
@@ -326,25 +326,25 @@ public partial class BoilingLiquid : Node2D, IPlaced, Engine.Looks.IOnlyLook, En
         // Its colours, once the liquid is set up, are this one's.
         if (look.GetShaderParameter(BodyUniform).VariantType == Variant.Type.Nil)
         {
-            _isLava = liquid.Type.Name switch
+            _isLava = liquid.Type.Boils switch
             {
-                "lava" => true,
-                "acid" => false,
-                _ => throw new InvalidOperationException($"The hot liquid's look \"{Name}\" is laid over the liquid \"{liquid.Type.Name}\", neither lava nor acid."),
+                Boiling.Thick => true,
+                Boiling.Thin => false,
+                _ => throw new InvalidOperationException($"The hot liquid's look \"{Name}\" is laid over the liquid \"{liquid.Type.Name}\", whose data does not say how it boils (\"boils\")."),
             };
             FrameTimeline own = liquid.Type.Body ?? throw new InvalidOperationException($"The liquid \"{liquid.Type.Name}\" has no picture of its body to take its colours from.");
-            (Color body, Color hot) = ColoursOf(room.Session.Content.DrawnWith(room.Terrain.Graphics).LoadTexture(own.Steps[0].Picture));
+            (Color body, Color hot) = ColoursOf(room.PlainContent.DrawnWith(room.Terrain.Graphics).LoadTexture(own.Steps[0].Picture));
             look.SetShaderParameter(BodyUniform, body);
             look.SetShaderParameter(HotUniform, hot);
             look.SetShaderParameter(LavaUniform, _isLava);
-            _stir = new LiquidStir(_isLava ? LiquidStir.Lava : LiquidStir.Acid, way: null);
+            _stir = new LiquidStir(_isLava ? LiquidStir.Thick : LiquidStir.Thin, way: null);
             ((Engine.Looks.SeenLiquid)liquid.Seen).Stirred = _stir;
             _stir.Begin(look);
             _lightColour = _isLava ? hot : hot.Lerp(AcidGreen, 0.5f);
         }
 
         // Its lamps stand over each stretch of its surface open to the air, a lamp's reach past what the display shows.
-        PixelRect shown = room.Session.Shown.RectOf(room.Session.Camera);
+        PixelRect shown = room.Shown.RectOf(room.Camera);
         bool lit = !liquid.LiesBelowRoom && liquid.Surface.Whole > room.Terrain.TileSize && room.Terrain.HasShadows;
         // They are made through the room's looks the first frame they would shine, and kept settled as the looks are shown
         // from then: a look may take their place, handed the liquid, and the game's are then not made while it is shown.
@@ -368,7 +368,7 @@ public partial class BoilingLiquid : Node2D, IPlaced, Engine.Looks.IOnlyLook, En
         }
 
         // They flicker by the look clock, holding as play holds.
-        float time = room.Session.PlaySeconds;
+        float time = room.PlaySeconds;
         int used = 0;
         for (int at = 0; lit && at < _lampsAt.Count; at++)
         {
@@ -397,7 +397,7 @@ public partial class BoilingLiquid : Node2D, IPlaced, Engine.Looks.IOnlyLook, En
             float own = x / LampsApart;
             float flicker = 1 + 0.08f * MathF.Sin(time * 3.1f + own * 1.7f) + 0.05f * MathF.Sin(time * 7.3f + own * 0.9f);
             // At the share every light is given (#4673).
-            lamp.Energy = (_isLava ? LavaLamp : AcidLamp) * flicker * room.Session.Light.Given;
+            lamp.Energy = (_isLava ? LavaLamp : AcidLamp) * flicker * room.Light.Given;
         }
 
         for (int unused = used; unused < _lamps.Count; unused++)

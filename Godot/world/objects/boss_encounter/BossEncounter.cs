@@ -1,4 +1,5 @@
 using Engine.Actors;
+using Engine.Actors.Components;
 using Engine.Mods;
 using Engine.Shared;
 using Godot;
@@ -29,21 +30,18 @@ public partial class BossEncounter : RoomObject
     /// <summary>The boss's name in the room, by which the room says it is gone; empty where the fight was won before.</summary>
     private string _bossName = "";
 
-    /// <summary>Whether the player has come into the region since the room was set up, and so woken the boss.</summary>
-    private bool _started;
+    /// <summary>How far the fight has come; none before the encounter is in a room.</summary>
+    private StateMachine<BossEncounter>? _stage;
 
-    /// <summary>Whether the boss is destroyed: now, or in an earlier visit that progress remembers.</summary>
-    private bool _finished;
+    /// <summary>Whether the fight has started: the player has come into the region since the room was set up, and so woken the boss.</summary>
+    public virtual bool HasStarted => _stage?.Current is Fought or Won { WasFought: true };
 
-    /// <summary>Whether the fight has started.</summary>
-    public virtual bool HasStarted => _started;
-
-    /// <summary>Whether the fight is over.</summary>
-    public virtual bool IsFinished => _finished;
+    /// <summary>Whether the fight is over: the boss is destroyed, now or in an earlier visit that progress remembers.</summary>
+    public virtual bool IsFinished => _stage?.Current is Won;
 
     /// <summary>The region that starts the fight.</summary>
     public virtual PixelRect Area => Size == Vector2I.Zero
-        ? new(Position.X.Whole, Position.Y.Whole, Room.Session.Camera.Width, Room.Session.Camera.Height)
+        ? new(Position.X.Whole, Position.Y.Whole, Room.Camera.Width, Room.Camera.Height)
         : new(Position.X.Whole, Position.Y.Whole, Size.X, Size.Y);
 
     /// <inheritdoc/>
@@ -51,13 +49,12 @@ public partial class BossEncounter : RoomObject
     {
         if (RememberedAs.Length == 0)
             throw new InvalidOperationException($"The boss encounter \"{Name}\" has no name to be remembered by.");
-        _started = false;
-        _finished = IsRemembered;
+        _stage = new StateMachine<BossEncounter>(this, IsRemembered ? new Won(wasFought: false) : new Waiting());
         Node? boss = GetNodeOrNull(Boss);
         if (boss is null)
         {
             // A fight already won has no boss: the boss is present only while the fight's fact is not recorded.
-            if (!_finished)
+            if (!IsFinished)
                 throw new InvalidOperationException($"The boss encounter \"{Name}\" names no boss that exists.");
             return;
         }
@@ -69,24 +66,44 @@ public partial class BossEncounter : RoomObject
     }
 
     /// <inheritdoc/>
-    protected override void OnStep()
-    {
-        if (_finished)
-            return;
-        if (!_started)
-        {
-            if (!Area.Overlaps(Room.Player.BodyRect))
-                return;
-            _started = true;
-            if (GetNodeOrNull(Boss) is Enemy boss)
-                boss.Wake();
-            return;
-        }
+    protected override void OnStep() => _stage?.Step();
 
-        if (!Room.IsGone(_bossName))
-            return;
-        _finished = true;
-        Remember();
-        Room.MarkGone(Name);
+    /// <summary>The fight has not begun: the boss sleeps until the player comes into the region.</summary>
+    private sealed class Waiting : State<BossEncounter>
+    {
+        /// <inheritdoc/>
+        public override State<BossEncounter> Step(BossEncounter owner)
+        {
+            if (!owner.Area.Overlaps(owner.Room.Player.BodyRect))
+                return this;
+            if (owner.GetNodeOrNull(owner.Boss) is Enemy boss)
+                boss.Wake();
+            return new Fought();
+        }
+    }
+
+    /// <summary>The fight is on, until the room says the boss is gone.</summary>
+    private sealed class Fought : State<BossEncounter>
+    {
+        /// <inheritdoc/>
+        public override State<BossEncounter> Step(BossEncounter owner)
+        {
+            if (!owner.Room.IsGone(owner._bossName))
+                return this;
+            owner.Remember();
+            owner.Room.MarkGone(owner.Name);
+            return new Won(wasFought: true);
+        }
+    }
+
+    /// <summary>The fight is over.</summary>
+    /// <param name="wasFought">Whether it was fought in this visit, and not won in an earlier one.</param>
+    private sealed class Won(bool wasFought) : State<BossEncounter>
+    {
+        /// <summary>Whether it was fought in this visit.</summary>
+        public bool WasFought => wasFought;
+
+        /// <inheritdoc/>
+        public override State<BossEncounter> Step(BossEncounter owner) => this;
     }
 }

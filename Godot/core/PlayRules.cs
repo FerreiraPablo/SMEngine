@@ -48,10 +48,10 @@ public sealed record PlayRules
     public bool ShotAtLaunchTriedGoingRightAndDown { get; init; }
 
     /// <summary>
-    /// Whether a liquid told to rise or fall after a wait of no updates waits the longest wait there is, its count
-    /// taken below nothing before it is asked whether it has run out. Plainly a wait of none is no wait.
+    /// How many updates a liquid told to rise or fall after a wait of no updates waits. Plainly none: a wait of none
+    /// is no wait.
     /// </summary>
-    public bool LiquidWaitOfNoneIsLongest { get; init; }
+    public int LiquidWaitOfNone { get; init; }
 
     /// <summary>
     /// How far down its line a liquid's surface begins, so that a tide or a slow rise or fall crosses onto the next
@@ -60,10 +60,28 @@ public sealed record PlayRules
     public Pixels LiquidBeginsBelowItsLine { get; init; }
 
     /// <summary>
-    /// Whether a liquid's tide goes by a coarse sine, cut off toward nothing (<see cref="Turns.CoarseSine"/>). Plainly
-    /// by the sine to the nearest part (<see cref="Turns.Sine"/>).
+    /// The sine a liquid's tide goes by: of an angle in 256ths of a turn, in 256ths, -256 through 256. Plainly the sine
+    /// to the nearest part (<see cref="Turns.Sine"/>); a game matching an older machine's sines gives its own.
     /// </summary>
-    public bool LiquidTideByCoarseSine { get; init; }
+    public Func<int, int> LiquidTideSine { get; init; } = Turns.Sine;
+
+    /// <summary>
+    /// Whether a slope takes its share of a move across it counted in 256ths of a pixel, what is finer dropped before
+    /// the share is taken. Plainly it takes its share of the whole distance.
+    /// </summary>
+    public bool SlopeSharesCountedIn256ths { get; init; }
+
+    /// <summary>
+    /// Whether an enemy that shows no picture leaves standing, as it takes its turn to touch, the safety a hurt left a
+    /// player whose body is an attack. Plainly any enemy's turn to touch ends it.
+    /// </summary>
+    public bool UnseenEnemyLeavesSafety { get; init; }
+
+    /// <summary>
+    /// Whether a barrier that takes its turns with the enemies, having opened, leaves its solid part standing out the
+    /// update, taken away as its next turn begins. Plainly it stops standing in the way at once.
+    /// </summary>
+    public bool BarrierAmongEnemiesStandsOutItsUpdate { get; init; }
 
     /// <summary>
     /// Whether a drop is rolled by a number drawn from nothing through what the chances are out of, nothing drawn

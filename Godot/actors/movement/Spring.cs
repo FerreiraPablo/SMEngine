@@ -1,3 +1,4 @@
+using Engine.Actors.Components;
 using Engine.Collision;
 using Engine.Shared;
 
@@ -31,20 +32,25 @@ public sealed class Spring
     /// <summary>How its moves are tried; null for the way the game gives its enemies.</summary>
     public MoveOptions? Options { get; set; }
 
-    /// <summary>What it is doing.</summary>
-    public SpringStage Stage { get; private set; }
+    /// <summary>What it is doing; none until it is first launched or moved, while it is resting with no wait left.</summary>
+    private StateMachine<IMoves>? _stage;
 
-    private Countdown _wait = Countdown.Over;
-    private Pixels _home, _speed;
+    /// <summary>What its move of this update is reported as.</summary>
+    private MoveReport _report;
+
+    /// <summary>Its stages, which are those of the one mover it moves.</summary>
+    /// <param name="mover">The mover.</param>
+    private StateMachine<IMoves> StageOf(IMoves mover) => _stage ??= new StateMachine<IMoves>(mover, new Resting(this, Countdown.Over));
+
+    /// <summary>Whether it is at its home, waiting.</summary>
+    public bool IsResting => _stage is null || _stage.Current is Resting;
 
     /// <summary>Springs <paramref name="mover"/> now from where it is, if it is resting; its wait is cut short.</summary>
     public void Release(IMoves mover)
     {
-        if (Stage != SpringStage.Resting)
-            return;
-        _home = mover.Position.Y;
-        _speed = SpringSpeed;
-        Stage = SpringStage.Springing;
+        StateMachine<IMoves> stage = StageOf(mover);
+        if (stage.Current is Resting)
+            stage.ChangeTo(new Springing(this, mover.Position.Y));
     }
 
     /// <summary>
@@ -53,43 +59,61 @@ public sealed class Spring
     /// </summary>
     public MoveReport Step(IMoves mover)
     {
-        int away = Downward ? 1 : -1;
-        switch (Stage)
+        _report = MoveReport.Nothing;
+        StageOf(mover).Step();
+        return _report;
+    }
+
+    /// <summary>At home, waiting: for its wait to be over, where it springs by itself, or to be released.</summary>
+    /// <param name="spring">The spring, whose settings it waits by.</param>
+    /// <param name="wait">The updates of its wait; over already for the rest a spring begins in.</param>
+    private sealed class Resting(Spring spring, Countdown wait) : State<IMoves>
+    {
+        /// <summary>The updates left of its wait.</summary>
+        private Countdown _wait = wait;
+
+        /// <inheritdoc/>
+        public override State<IMoves> Step(IMoves owner)
         {
-            case SpringStage.Resting:
-                _wait = _wait.Stepped();
-                if (SpringsItself && !_wait.IsRunning)
-                    Release(mover);
-                return MoveReport.Nothing;
-
-            case SpringStage.Springing:
-                bool stopped = Moving.Down(mover, _speed * away, Options).Blocked;
-                _speed -= Slowing;
-                if (stopped || _speed <= Pixels.Zero)
-                    Stage = SpringStage.Returning;
-                return new MoveReport(false, stopped && Downward, stopped && !Downward, false, false);
-
-            default:
-                Pixels left = (mover.Position.Y - _home).Abs();
-                Moving.Down(mover, (left < ReturnSpeed ? left : ReturnSpeed) * -away, Options);
-                if (mover.Position.Y != _home && left > ReturnSpeed)
-                    return MoveReport.Nothing;
-                Stage = SpringStage.Resting;
-                _wait = Countdown.Of(WaitUpdates);
-                return new MoveReport(false, false, false, false, true);
+            _wait = _wait.Stepped();
+            return spring.SpringsItself && !_wait.IsRunning ? new Springing(spring, owner.Position.Y) : this;
         }
     }
-}
 
-/// <summary>What a <see cref="Spring"/> is doing.</summary>
-public enum SpringStage
-{
-    /// <summary>At home, waiting.</summary>
-    Resting,
+    /// <summary>Going away from home, slowing, until its speed is spent or something stops it.</summary>
+    /// <param name="spring">The spring, whose settings it springs by.</param>
+    /// <param name="home">How high its home is.</param>
+    private sealed class Springing(Spring spring, Pixels home) : State<IMoves>
+    {
+        /// <summary>The speed it has left.</summary>
+        private Pixels _speed = spring.SpringSpeed;
 
-    /// <summary>Going away from home, slowing.</summary>
-    Springing,
+        /// <inheritdoc/>
+        public override State<IMoves> Step(IMoves owner)
+        {
+            int away = spring.Downward ? 1 : -1;
+            bool stopped = Moving.Down(owner, _speed * away, spring.Options).Blocked;
+            _speed -= spring.Slowing;
+            spring._report = new MoveReport(false, stopped && spring.Downward, stopped && !spring.Downward, false, false);
+            return stopped || _speed <= Pixels.Zero ? new Returning(spring, home) : this;
+        }
+    }
 
-    /// <summary>Coming back home.</summary>
-    Returning,
+    /// <summary>Coming back home at a steady speed.</summary>
+    /// <param name="spring">The spring, whose settings it comes back by.</param>
+    /// <param name="home">How high its home is.</param>
+    private sealed class Returning(Spring spring, Pixels home) : State<IMoves>
+    {
+        /// <inheritdoc/>
+        public override State<IMoves> Step(IMoves owner)
+        {
+            int away = spring.Downward ? 1 : -1;
+            Pixels left = (owner.Position.Y - home).Abs();
+            Moving.Down(owner, (left < spring.ReturnSpeed ? left : spring.ReturnSpeed) * -away, spring.Options);
+            if (owner.Position.Y != home && left > spring.ReturnSpeed)
+                return this;
+            spring._report = new MoveReport(false, false, false, false, true);
+            return new Resting(spring, Countdown.Of(spring.WaitUpdates));
+        }
+    }
 }

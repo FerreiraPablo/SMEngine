@@ -15,10 +15,3 @@ namespace Engine.Looks;
 /// <param name="Walled">The ways out of it that are walled up, whose gaps the map draws closed; none in the world as it was made.</param>
 [ModRecord("map_cell")]
 public sealed record MapCell(int Column, int Row, bool Secret, bool Explored, bool Revealed, string Picture, int PictureX, int PictureY, IReadOnlyList<MapGap> Walled);
-
-/// <summary>The gap of a way out of a cell of a map (<see cref="MapCell"/>) that is walled up: the map draws over it the wall's pixel just before it.</summary>
-/// <param name="Edge">The edge of the cell it is in.</param>
-/// <param name="From">How many pixels along the edge it begins, from its left or its top.</param>
-/// <param name="Length">How many pixels long it is.</param>
-[ModRecord("map_gap")]
-public sealed record MapGap(AreaCellEdge Edge, int From, int Length);

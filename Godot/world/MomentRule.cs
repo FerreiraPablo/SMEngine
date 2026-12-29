@@ -80,7 +80,7 @@ public partial class MomentRule : Resource
         if ((By.Length > 0 && !by.Contains(By)) || When?.IsTrue(room) == false)
             return;
         foreach (string fact in Records)
-            room.Session.Progress.Record(fact);
+            room.Progress.Record(fact);
         if (AppliesPatch.Length > 0)
             room.Terrain.ApplyPatch(AppliesPatch);
         if (Spawns.Length > 0)
@@ -96,9 +96,9 @@ public partial class MomentRule : Resource
         }
 
         if (Plays.Length > 0)
-            room.Session.Sounds.Request(Plays);
+            room.Sounds.Request(Plays);
         if (Shows.Length > 0)
-            room.Session.RequestMessage(Shows);
+            room.RequestMessage(Shows);
         if (Runs.Length == 0)
             return;
         if (_code is not { } code || code.Content != room.Content || code.Laying != room.Content.Layings)

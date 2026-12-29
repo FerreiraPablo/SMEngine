@@ -1,17 +1,7 @@
+using Engine.Actors.Components;
 using Engine.Shared;
 
 namespace Engine.Core;
-
-/// <summary>How a countdown over play runs (<see cref="PlayCountdown"/>): where its readout waits and settles, how long it waits, and how fast it counts.</summary>
-/// <param name="Centre">Where its readout is while it waits in the middle of the screen, in screen pixels.</param>
-/// <param name="Settled">Where its readout settles, in screen pixels: right of and above the middle, or where the middle is.</param>
-/// <param name="InitialDelay">How many updates it shows before it counts.</param>
-/// <param name="CentreCounting">How many updates it then counts in the middle before it moves.</param>
-/// <param name="RightwardSpeed">How far right its readout slides each update on its way to where it settles.</param>
-/// <param name="UpwardSpeed">How far up its readout slides each update on its way there.</param>
-/// <param name="Cadence">How many hundredths of a second each update takes off, taken in turn by the game's count of updates and round again; at least one.</param>
-public sealed record CountdownRun(
-    (int X, int Y) Centre, (int X, int Y) Settled, int InitialDelay, int CentreCounting, Pixels RightwardSpeed, Pixels UpwardSpeed, IReadOnlyList<int> Cadence);
 
 /// <summary>
 /// A countdown over play. Once begun it shows in the middle of the screen, starts to count, slides to where it settles
@@ -23,39 +13,17 @@ public sealed record CountdownRun(
 /// <param name="run">How it runs.</param>
 public class PlayCountdown(CountdownRun run) : ISessionService
 {
-    /// <summary>How far the countdown has come.</summary>
-    private enum Phase
-    {
-        /// <summary>None has been begun.</summary>
-        Inactive,
-
-        /// <summary>It has been begun, and starts on its next update.</summary>
-        Starting,
-
-        /// <summary>It shows in the middle of the screen, and does not count yet.</summary>
-        InitialDelay,
-
-        /// <summary>It counts, still in the middle of the screen.</summary>
-        CountingAtCentre,
-
-        /// <summary>It counts, and slides to where it settles.</summary>
-        MovingIntoPlace,
-
-        /// <summary>It counts, where it settled.</summary>
-        InPlace,
-
-        /// <summary>It has run out.</summary>
-        Expired,
-
-        /// <summary>It was stopped.</summary>
-        Stopped,
-    }
+    /// <summary>How far the countdown has come; none until it is first asked, while none has been begun.</summary>
+    private StateMachine<PlayCountdown>? _stage;
 
     /// <summary>How far the countdown has come.</summary>
-    private Phase _phase;
+    private StateMachine<PlayCountdown> Stage => _stage ??= new StateMachine<PlayCountdown>(this, new Inactive());
 
-    /// <summary>The updates left of its wait before it counts, or of its counting in the middle of the screen.</summary>
-    private int _wait;
+    /// <summary>The game's count of updates on the update being played, by which the run's cadence says how much it takes.</summary>
+    private long _updates;
+
+    /// <summary>What the countdown is held at on the update being played; null for not held.</summary>
+    private int? _held;
 
     /// <summary>Where its readout is on the screen, parts of a pixel and all.</summary>
     private PixelPosition _place;
@@ -67,7 +35,7 @@ public class PlayCountdown(CountdownRun run) : ISessionService
     public CountdownRun Run => run;
 
     /// <summary>Whether the countdown is running or has run out. One begun is not running until it starts.</summary>
-    public bool IsRunning => _phase is not (Phase.Inactive or Phase.Starting or Phase.Stopped);
+    public bool IsRunning => Stage.Current is not (Inactive or Starting or Stopped);
 
     /// <summary>
     /// Whether its readout shows: while it runs, on the updates it plays. It does not play, or show, while the player
@@ -79,7 +47,7 @@ public class PlayCountdown(CountdownRun run) : ISessionService
     public bool ShowsWhileHeld { get; set; }
 
     /// <summary>Whether time is up.</summary>
-    public bool IsExpired => _phase == Phase.Expired;
+    public bool IsExpired => Stage.Current is Expired;
 
     /// <summary>How much time is left, in hundredths of a second.</summary>
     public int Remaining { get; private set; }
@@ -107,7 +75,7 @@ public class PlayCountdown(CountdownRun run) : ISessionService
         Remaining = hundredths;
         (_played, ShowsWhileHeld) = (false, false);
         _place = PixelPosition.FromWhole(run.Centre.X, run.Centre.Y);
-        _phase = Phase.Starting;
+        Stage.ChangeTo(new Starting());
         OnBegun();
     }
 
@@ -119,7 +87,7 @@ public class PlayCountdown(CountdownRun run) : ISessionService
     /// <summary>Stops the countdown where it stands.</summary>
     public void Stop()
     {
-        _phase = Phase.Stopped;
+        Stage.ChangeTo(new Stopped());
         OnStopped();
     }
 
@@ -140,7 +108,7 @@ public class PlayCountdown(CountdownRun run) : ISessionService
     /// <inheritdoc/>
     public virtual void BeginAgain()
     {
-        _phase = Phase.Inactive;
+        Stage.ChangeTo(new Inactive());
         (_played, ShowsWhileHeld) = (false, false);
         Remaining = 0;
     }
@@ -152,48 +120,82 @@ public class PlayCountdown(CountdownRun run) : ISessionService
         _played = !session.Player.State.InAnothersHands;
         if (!_played)
             return;
-        long updates = session.Clock.Updates;
-        int? held = HeldAt(session);
-        switch (_phase)
+        (_updates, _held) = (session.Clock.Updates, HeldAt(session));
+        Stage.Step();
+    }
+
+    /// <summary>None has been begun.</summary>
+    private sealed class Inactive : State<PlayCountdown>
+    {
+        /// <inheritdoc/>
+        public override State<PlayCountdown> Step(PlayCountdown owner) => this;
+    }
+
+    /// <summary>It has been begun, and starts on its next update, which takes no step of its first wait.</summary>
+    private sealed class Starting : State<PlayCountdown>
+    {
+        /// <inheritdoc/>
+        public override State<PlayCountdown> Step(PlayCountdown owner) => new InitialDelay(owner.Run.InitialDelay);
+    }
+
+    /// <summary>It shows in the middle of the screen, and does not count yet, even on the update that ends the wait.</summary>
+    /// <param name="updates">The updates of the wait.</param>
+    private sealed class InitialDelay(int updates) : State<PlayCountdown>
+    {
+        private int _wait = updates;
+
+        /// <inheritdoc/>
+        public override State<PlayCountdown> Step(PlayCountdown owner) => --_wait <= 0 ? new CountingAtCentre(owner.Run.CentreCounting) : this;
+    }
+
+    /// <summary>It counts, still in the middle of the screen.</summary>
+    /// <param name="updates">The updates it stays there.</param>
+    private sealed class CountingAtCentre(int updates) : State<PlayCountdown>
+    {
+        private int _wait = updates;
+
+        /// <inheritdoc/>
+        public override State<PlayCountdown> Step(PlayCountdown owner)
         {
-            case Phase.Inactive:
-            case Phase.Expired:
-            case Phase.Stopped:
-                break;
-
-            case Phase.Starting:
-                // Starting takes no step of the first wait.
-                (_phase, _wait) = (Phase.InitialDelay, run.InitialDelay);
-                break;
-
-            case Phase.InitialDelay:
-                // The first wait never counts, even on the update that ends it.
-                if (--_wait <= 0)
-                    (_phase, _wait) = (Phase.CountingAtCentre, run.CentreCounting);
-                break;
-
-            case Phase.CountingAtCentre:
-                if (--_wait <= 0)
-                    _phase = Phase.MovingIntoPlace;
-                Count(updates, held);
-                break;
-
-            case Phase.MovingIntoPlace:
-                Pixels across = _place.X + run.RightwardSpeed, down = _place.Y - run.UpwardSpeed;
-                bool thereAcross = across.Whole >= run.Settled.X, thereDown = down.Whole < run.Settled.Y;
-                _place = new PixelPosition(thereAcross ? Pixels.FromWhole(run.Settled.X) : across, thereDown ? Pixels.FromWhole(run.Settled.Y) : down);
-                if (thereAcross && thereDown)
-                    _phase = Phase.InPlace;
-                Count(updates, held);
-                break;
-
-            case Phase.InPlace:
-                Count(updates, held);
-                break;
-
-            default:
-                throw new InvalidOperationException($"The countdown has no phase {_phase}.");
+            State<PlayCountdown> next = --_wait <= 0 ? new MovingIntoPlace() : this;
+            return owner.Count() ? owner.Stage.Current : next;
         }
+    }
+
+    /// <summary>It counts, and slides to where it settles.</summary>
+    private sealed class MovingIntoPlace : State<PlayCountdown>
+    {
+        /// <inheritdoc/>
+        public override State<PlayCountdown> Step(PlayCountdown owner)
+        {
+            CountdownRun run = owner.Run;
+            Pixels across = owner._place.X + run.RightwardSpeed, down = owner._place.Y - run.UpwardSpeed;
+            bool thereAcross = across.Whole >= run.Settled.X, thereDown = down.Whole < run.Settled.Y;
+            owner._place = new PixelPosition(thereAcross ? Pixels.FromWhole(run.Settled.X) : across, thereDown ? Pixels.FromWhole(run.Settled.Y) : down);
+            State<PlayCountdown> next = thereAcross && thereDown ? new InPlace() : this;
+            return owner.Count() ? owner.Stage.Current : next;
+        }
+    }
+
+    /// <summary>It counts, where it settled.</summary>
+    private sealed class InPlace : State<PlayCountdown>
+    {
+        /// <inheritdoc/>
+        public override State<PlayCountdown> Step(PlayCountdown owner) => owner.Count() ? owner.Stage.Current : this;
+    }
+
+    /// <summary>It has run out.</summary>
+    private sealed class Expired : State<PlayCountdown>
+    {
+        /// <inheritdoc/>
+        public override State<PlayCountdown> Step(PlayCountdown owner) => this;
+    }
+
+    /// <summary>It was stopped.</summary>
+    private sealed class Stopped : State<PlayCountdown>
+    {
+        /// <inheritdoc/>
+        public override State<PlayCountdown> Step(PlayCountdown owner) => this;
     }
 
     /// <inheritdoc/>
@@ -202,17 +204,20 @@ public class PlayCountdown(CountdownRun run) : ISessionService
     /// <inheritdoc/>
     public virtual GameMode? TakesOver(PlayingMode playing) => null;
 
-    /// <summary>Takes one update's time off what is left, and has time be up when none is; while it is held, no less is left than it is held at.</summary>
-    /// <param name="updates">The game's count of updates, by which the run's cadence says how much this one takes.</param>
-    /// <param name="held">What it is held at; null for not held.</param>
-    private void Count(long updates, int? held)
+    /// <summary>
+    /// Takes one update's time off what is left, and has time be up when none is; while it is held, no less is left than
+    /// it is held at. Returns whether time ran out, the countdown then being in whatever stage running out left it.
+    /// </summary>
+    /// <returns>True where this update took the last of the time.</returns>
+    private bool Count()
     {
-        Remaining = Math.Max(0, Remaining - run.Cadence[(int)(updates % run.Cadence.Count)]);
-        if (held is { } least && Remaining < least)
+        Remaining = Math.Max(0, Remaining - run.Cadence[(int)(_updates % run.Cadence.Count)]);
+        if (_held is { } least && Remaining < least)
             Remaining = least;
         if (Remaining != 0)
-            return;
-        _phase = Phase.Expired;
+            return false;
+        Stage.ChangeTo(new Expired());
         OnExpired();
+        return true;
     }
 }

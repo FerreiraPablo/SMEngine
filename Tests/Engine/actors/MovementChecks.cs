@@ -187,7 +187,7 @@ public sealed class MovementChecks
         Expect.True(perched);
         Expect.True(deepest >= 56, $"it dived to {deepest}");
         Expect.Equal(24, enemy.Position.Y.Whole);
-        Expect.Equal(SwoopStage.Perched, swoop.Stage);
+        Expect.True(swoop.IsPerched);
         Expect.True(enemy.Position.X.Whole > 60);
     }
 
@@ -217,7 +217,7 @@ public sealed class MovementChecks
         Expect.True(back);
         Expect.True(highest < home - Pixels.FromWhole(20), $"it sprang to {highest}");
         Expect.Equal(home, enemy.Position.Y);
-        Expect.Equal(SpringStage.Resting, spring.Stage);
+        Expect.True(spring.IsResting);
     }
 
     [Check]
@@ -305,7 +305,7 @@ public sealed class MovementChecks
         for (int update = 0; update < 16; update++)
             sortie.Step(enemy);
         Expect.Equal(PixelPosition.FromWhole(100, 56), enemy.Position);
-        Expect.Equal(SortieStage.Flying, sortie.Stage);
+        Expect.True(sortie.IsFlying);
 
         bool back = false;
         bool leftView = false;
@@ -318,7 +318,7 @@ public sealed class MovementChecks
         Expect.True(back);
         Expect.True(leftView);
         Expect.Equal(home, enemy.Position);
-        Expect.Equal(SortieStage.Home, sortie.Stage);
+        Expect.True(sortie.IsHome);
     }
 
     [Check]

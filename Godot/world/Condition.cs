@@ -28,7 +28,7 @@ public partial class Condition : Resource
     /// <param name="room">The room, whose player, enemies and session's progress are asked about.</param>
     public bool IsTrue(Room room) => Kind switch
     {
-        ConditionKind.FactRecorded => room.Session.Progress.Has(RequireAbout()),
+        ConditionKind.FactRecorded => room.Progress.Has(RequireAbout()),
         ConditionKind.RoomHasNoEnemies => !room.HasLiveEnemies,
         ConditionKind.PlayerCollected => room.Player.Inventory.Collected(RequireAbout()),
         ConditionKind.PlacedThingGone => room.IsGone(RequireAbout()),

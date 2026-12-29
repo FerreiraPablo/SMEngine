@@ -1,4 +1,5 @@
 using Engine.Actors;
+using Engine.Actors.Components;
 using Engine.Input;
 using Engine.Mods;
 using Engine.Shared;
@@ -30,16 +31,6 @@ public partial class Carrier : RoomObject
         Asked,
     }
 
-    /// <summary>What a carrier is doing.</summary>
-    public enum Doing
-    {
-        /// <summary>Waiting, at its home or at its line's far end.</summary>
-        Waiting,
-
-        /// <summary>Carrying the player along its line.</summary>
-        Carrying,
-    }
-
     /// <summary>The size of the area the player stands in to be taken, in pixels, about its place.</summary>
     [Export]
     public virtual Vector2I Size { get; set; } = new(32, 16);
@@ -62,7 +53,7 @@ public partial class Carrier : RoomObject
 
     /// <summary>How far it goes each update, in pixels.</summary>
     [Export]
-    public virtual float Speed { get; set; } = 1;
+    public virtual double Speed { get; set; } = 1;
 
     /// <summary>The way out it hands the player to at its line's far end; empty for one that lets them go there.</summary>
     [Export]
@@ -72,14 +63,17 @@ public partial class Carrier : RoomObject
     [Export]
     public virtual string Ride { get; set; } = "";
 
-    /// <summary>What it is doing.</summary>
-    public virtual Doing Does { get; private set; }
+    /// <summary>What it is doing: waiting or carrying; none before it is in a room.</summary>
+    private StateMachine<Carrier>? _stage;
+
+    /// <summary>Whether it is carrying the player along its line, and not waiting at an end of it.</summary>
+    public virtual bool IsCarrying => _stage?.Current is Carrying;
 
     /// <summary>Whether it stands at its line's far end, and not at its home.</summary>
     public virtual bool IsAtFarEnd { get; private set; }
 
-    /// <summary>The end of its line it began at, and the end it is on its way to.</summary>
-    private PixelPosition _home, _goal;
+    /// <summary>The end of its line it began at.</summary>
+    private PixelPosition _home;
 
     /// <summary>The area the player stands in to be taken.</summary>
     public virtual PixelRect Area => new(Position.X.Whole - Size.X / 2, Position.Y.Whole - Size.Y / 2, Size.X, Size.Y);
@@ -88,60 +82,81 @@ public partial class Carrier : RoomObject
     protected override void OnEnterRoom()
     {
         _home = Position;
-        Does = Doing.Waiting;
         IsAtFarEnd = false;
-        if (Ride.Length == 0 || !Room.Session.Service<CarriedRide>().Arrives(Ride))
+        if (Ride.Length == 0 || !Room.Rides.Arrives(Ride))
+        {
+            _stage = new StateMachine<Carrier>(this, new Waiting());
             return;
+        }
 
         // The ride ends here: it begins at its far end with the player on it, and comes home.
         Position = FarEnd;
         IsAtFarEnd = true;
-        Take(Room.Player);
+        _stage = new StateMachine<Carrier>(this, Carrying.Taking(this, Room.Player));
     }
 
     /// <inheritdoc/>
-    protected override void OnStep()
+    protected override void OnStep() => _stage?.Step();
+
+    /// <summary>Waiting, at its home or at its line's far end, for the player to stand in its area, and to ask where it is asked.</summary>
+    private sealed class Waiting : State<Carrier>
     {
-        Player player = Room.Player;
-        if (Does == Doing.Waiting)
+        /// <inheritdoc/>
+        public override State<Carrier> Step(Carrier owner)
         {
-            bool asked = Takes == Taking.StoodOn || player.Input.WasPressed(new GameAction(AskedBy));
-            if (asked && player.State.InControl && player.IsOnGround && player.Reaches(Area))
-                Take(player);
-            return;
+            Player player = owner.Room.Player;
+            bool asked = owner.Takes == Carrier.Taking.StoodOn || player.Input.WasPressed(new GameAction(owner.AskedBy));
+            return asked && player.State.InControl && player.IsOnGround && player.Reaches(owner.Area) ? Carrying.Taking(owner, player) : this;
+        }
+    }
+
+    /// <summary>Carrying the player along its line to an end of it.</summary>
+    /// <param name="goal">The end it is on its way to.</param>
+    private sealed class Carrying(PixelPosition goal) : State<Carrier>
+    {
+        /// <summary>Has a carrier take the player (<see cref="Take"/>) and gives the carrying of them to the other end of its line.</summary>
+        /// <param name="owner">The carrier.</param>
+        /// <param name="player">The player.</param>
+        public static Carrying Taking(Carrier owner, Player player)
+        {
+            owner.Take(player);
+            return new Carrying(owner.IsAtFarEnd ? owner._home : owner.FarEnd);
         }
 
-        PixelOffset left = _goal - Position;
-        PixelOffset by = Heading.Of(left).Velocity(Pixels.FromNumber(Speed)).OverOneUpdate;
-        bool arrives = left.X.Abs() <= by.X.Abs() && left.Y.Abs() <= by.Y.Abs();
-        Position = arrives ? _goal : Position + by;
-        player.Position = Position + PixelOffset.FromWhole(HoldsAt.X, HoldsAt.Y);
-        ShowPosition();
-        if (!arrives)
-            return;
-        Does = Doing.Waiting;
-        IsAtFarEnd = !IsAtFarEnd;
-        if (IsAtFarEnd && !Exit.IsEmpty)
+        /// <inheritdoc/>
+        public override State<Carrier> Step(Carrier owner)
         {
-            if (Ride.Length > 0)
-                Room.Session.Service<CarriedRide>().Leave(Ride);
-            Room.EnterExit(GetNode<RoomExit>(Exit));
-            return;
-        }
+            Player player = owner.Room.Player;
+            PixelOffset left = goal - owner.Position;
+            PixelOffset by = Heading.Of(left).Velocity(Pixels.FromNumber(owner.Speed)).OverOneUpdate;
+            bool arrives = left.X.Abs() <= by.X.Abs() && left.Y.Abs() <= by.Y.Abs();
+            owner.Position = arrives ? goal : owner.Position + by;
+            player.BeMovedTo(owner.Position + PixelOffset.FromWhole(owner.HoldsAt.X, owner.HoldsAt.Y));
+            owner.ShowPosition();
+            if (!arrives)
+                return this;
+            owner.IsAtFarEnd = !owner.IsAtFarEnd;
+            if (owner.IsAtFarEnd && !owner.Exit.IsEmpty)
+            {
+                if (owner.Ride.Length > 0)
+                    owner.Room.Rides.Leave(owner.Ride);
+                owner.Room.EnterExit(owner.GetNode<RoomExit>(owner.Exit));
+                return new Waiting();
+            }
 
-        player.Release();
+            player.Release();
+            return new Waiting();
+        }
     }
 
     /// <summary>Where its line's far end is.</summary>
     protected virtual PixelPosition FarEnd => _home + PixelOffset.FromWhole(Travels.X, Travels.Y);
 
-    /// <summary>Takes hold of the player and sets off for the other end of its line.</summary>
-    /// <param name="player">The player, who is held until it is there.</param>
+    /// <summary>Takes hold of the player, who is held until it is at the other end of its line.</summary>
+    /// <param name="player">The player.</param>
     protected virtual void Take(Player player)
     {
         player.Hold();
-        player.Position = Position + PixelOffset.FromWhole(HoldsAt.X, HoldsAt.Y);
-        _goal = IsAtFarEnd ? _home : FarEnd;
-        Does = Doing.Carrying;
+        player.BeMovedTo(Position + PixelOffset.FromWhole(HoldsAt.X, HoldsAt.Y));
     }
 }

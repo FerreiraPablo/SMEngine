@@ -79,7 +79,7 @@ public sealed class Mover
             break;
         }
 
-        if (blocked is null && step > 0 && !distance.IsZero)
+        if (blocked is null && step > 0 && !distance.IsZero && options.LandsFlush)
         {
             // A move that ends part of the way into a pixel must not carry that part into a wall: against something it
             // cannot climb, it stops flush.
@@ -129,7 +129,7 @@ public sealed class Mover
             owner.Position = owner.Position with { Y = Pixels.FromWhole(owner.Position.Y.Whole + step) };
         }
 
-        if (step > 0 && !distance.IsZero)
+        if (step > 0 && !distance.IsZero && options.LandsFlush)
         {
             // A fall that ends part of the way into a pixel must not carry that part into the floor: it lands flush.
             Obstacle below = FindObstacle(body.RoomRect.MovedBy(0, 1), owner, options);
@@ -215,7 +215,7 @@ public sealed class Mover
             Place(owner, from + Pixels.FromWhole(step * met.Gap), across);
             result = new MoveResult(Pixels.FromWhole(step * met.Gap), true, false, met.Solid);
         }
-        else if (!tried.IsZero && options.StoppedByTerrain &&
+        else if ((!tried.IsZero || options.TriedWhenStill) && options.StoppedByTerrain &&
             StopByTerrain(body, start, tried, step, options, across, out PixelRect? tile, out bool putsOnSlope, out reached) is { } rest)
         {
             // A stopped move went whole pixels: where within its pixel the stop leaves the body is no part of it.
@@ -267,7 +267,7 @@ public sealed class Mover
         {
             foreach (Collider solid in _world.Overlapping(edge, ColliderRole.Solid, except: body.CollisionOwner))
             {
-                if (!solid.StandsAsTerrain)
+                if (!solid.StandsAsTerrain || ReferenceEquals(solid.CollisionOwner, options.PassesStandingOf))
                     continue;
                 PixelRect other = solid.RoomRect;
                 int into = across
@@ -314,7 +314,7 @@ public sealed class Mover
         // here: it rests against the tile's edge, or where it began when that lies further back.
         int? rests = options.RestsAgainstSlopes && stop.BackToTile is { } wholeTile ? wholeTile : stop.Back;
         int moved = rests is not { } back ? 0 : step > 0 ? Math.Max(0, shift - back) : Math.Min(0, shift + back);
-        return Pixels.FromParts(start.Whole + moved, step > 0 ? Pixels.FractionsPerPixel - 1 : 0);
+        return Pixels.FromParts(start.Whole + moved, step > 0 && !options.RestsAtPixelStart ? Pixels.FractionsPerPixel - 1 : 0);
     }
 
     /// <summary>
@@ -486,6 +486,8 @@ public sealed class Mover
         // other solids stop it, and not by what only other solids stop.
         foreach (Collider solid in _world.Overlapping(rect, ColliderRole.Solid, except: owner))
         {
+            if (solid.StandsAsTerrain && ReferenceEquals(solid.CollisionOwner, options.PassesStandingOf))
+                continue;
             if (solid.StandsAsTerrain ? options.StoppedByTerrain
                 : options.StoppedBySolids && !(options.PassesSolid is { } passes && passes(solid, false)))
                 return new Obstacle(true, solid);

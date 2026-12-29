@@ -890,7 +890,11 @@ public partial class Terrain : Node2D, ITerrainShape, Ui.IRecoloured
     /// The places the room's objects share (<see cref="RoomObjectPlaces"/>), which a block's reaction takes one of; the
     /// room gives the terrain its own as it is set up. A terrain with none keeps no count.
     /// </summary>
-    public RoomObjectPlaces Places { get; set; } = new(0);
+    public RoomObjectPlaces Places { get; private set; } = new(0);
+
+    /// <summary>Has the terrain keep what stands in its blocks in the room's places.</summary>
+    /// <param name="places">The room's places.</param>
+    public void KeepPlacesIn(RoomObjectPlaces places) => Places = places ?? throw new ArgumentNullException(nameof(places));
 
     /// <summary>
     /// Whether <paramref name="block"/> stands in the way: it is solid, and one a room object holds up holds a place or

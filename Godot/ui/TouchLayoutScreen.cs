@@ -16,8 +16,14 @@ namespace Engine.Ui;
 /// </summary>
 /// <remarks>The two buttons take a tap alone, so a control that stands under one can still be dragged out.</remarks>
 /// <param name="over">The screen it was opened from, kept beneath it and handed back to.</param>
-public abstract partial class TouchLayoutScreen(GameMode over) : GameMode
+public abstract partial class TouchLayoutScreen(GameMode over) : GameMode, ITakes<InstalledSchemes>
 {
+    /// <summary>The control schemes there are, handed as the screen takes control.</summary>
+    private InstalledSchemes? _schemes;
+
+    /// <inheritdoc/>
+    public void Take(InstalledSchemes service) => _schemes = service;
+
     /// <summary>The names of the words on its two buttons.</summary>
     public const string BackWords = "menu_back", ResetWords = "menu_reset_to_default";
 
@@ -175,7 +181,7 @@ public abstract partial class TouchLayoutScreen(GameMode over) : GameMode
         }
 
         StringName? chosen = _chosen?.Name;
-        _layout = new TouchLayout(Session, Strip, Look);
+        _layout = new TouchLayout(Session, _schemes ?? throw NotShown(), Strip, Look);
         foreach (TouchControl control in _layout.Controls)
             _controls.AddChild(control);
         _chosen = _layout.Controls.FirstOrDefault(control => control.Name == chosen) ?? _layout.Controls.First();
@@ -270,42 +276,4 @@ public abstract partial class TouchLayoutScreen(GameMode over) : GameMode
 
     /// <summary>The error of using the screen before it has been entered.</summary>
     private static InvalidOperationException NotShown() => new("The touch controls' layout has not been shown.");
-}
-
-/// <summary>The outline about the control chosen on <see cref="TouchLayoutScreen"/>, and the handle it is resized by.</summary>
-public partial class ResizeHandle : Node2D
-{
-    /// <summary>How far the handle reaches from its middle.</summary>
-    public const int Radius = 6;
-
-    /// <summary>Where the outline is drawn: the place and size of the control chosen.</summary>
-    private Rect2 _around;
-
-    /// <summary>Whether a finger has hold of the handle, which is then drawn white.</summary>
-    private bool _held;
-
-    /// <summary>The colour of both; the handle is white while a finger has hold of it.</summary>
-    public Color Colour { get; set; } = TouchLook.Outline;
-
-    /// <summary>Where the handle's middle is.</summary>
-    public Vector2 At { get; private set; }
-
-    /// <summary>Shows the outline about <paramref name="around"/> and the handle at <paramref name="at"/>, brighter while <paramref name="held"/>.</summary>
-    /// <param name="around">The place and size of the control chosen, in the display's pixels.</param>
-    /// <param name="at">Where the handle's middle is.</param>
-    /// <param name="held">Whether a finger has hold of the handle.</param>
-    public void Show(Rect2 around, Vector2 at, bool held)
-    {
-        if ((_around, At, _held) == (around, at, held))
-            return;
-        (_around, At, _held) = (around, at, held);
-        QueueRedraw();
-    }
-
-    /// <inheritdoc/>
-    public override void _Draw()
-    {
-        DrawRect(new Rect2(_around.Position + new Vector2(0.5f, 0.5f), _around.Size - Vector2.One), Colour, filled: false);
-        DrawCircle(At, Radius, _held ? Colors.White : Colour);
-    }
 }

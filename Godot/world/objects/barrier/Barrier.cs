@@ -35,7 +35,7 @@ namespace Engine.World.Objects;
 /// "plain_opened_by", or by any hit where it lists none: a red door's cap comes back as a blue one.
 /// </remarks>
 [ModOverridable]
-public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Actors.Components.IDarkened, ISetInRock
+public partial class Barrier : RoomObject, IHittable, ITakesLastHit, ICover, ITriggerTarget, Engine.Actors.Components.IDarkened, ISetInRock
 {
     /// <inheritdoc/>
     public override BarrierValues Values => (BarrierValues)base.Values;
@@ -70,10 +70,10 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
     }
 
     /// <summary>The amount each accepted hit kind takes off, by the kind's name. A kind not listed does nothing.</summary>
-    public virtual Dictionary<string, int> DamagedBy { get; set; } = [];
+    public virtual Dictionary<string, int> DamagedBy { get; protected set; } = [];
 
     /// <summary>The sound of a hit it does not take, by name; empty for none.</summary>
-    public virtual string RefusedSound { get; set; } = "";
+    public virtual string RefusedSound { get; protected set; } = "";
 
     /// <summary>A condition that holds the barrier shut while it is false; null when nothing does.</summary>
     [Export]
@@ -108,6 +108,22 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
     [Export]
     public virtual string PlainOnce { get; set; } = "";
 
+    /// <summary>
+    /// Makes it what the world's layout says stands at its exit, before it is set up: of that kind, held shut and open
+    /// by nothing, and remembered plainly.
+    /// </summary>
+    /// <param name="dataFile">The kind's data file.</param>
+    /// <param name="rememberedAs">What its opening is remembered as; empty for nothing.</param>
+    /// <param name="plainOnce">What, once so, leaves it plain; empty for nothing.</param>
+    public virtual void StandAsHead(string dataFile, string rememberedAs, string plainOnce)
+    {
+        (DataFile, RememberedAs, PlainOnce) = (dataFile, rememberedAs, plainOnce);
+        (HeldShutBy, HeldOpenBy, Remembered) = (null, null, RememberedAsWhat.Plain);
+    }
+
+    /// <summary>Has it be there whenever its room is, before it is set up, whatever it was there by.</summary>
+    public virtual void BeThereAlways() => PresentWhen = null;
+
     /// <summary>The things told when it opens.</summary>
     [Export]
     public virtual Godot.Collections.Array<NodePath> TellsWhenOpened { get; set; } = [];
@@ -135,8 +151,8 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
     [Export]
     public virtual int OpensWhenNear { get; set; }
 
-    /// <summary>Whether it is shut and has yet to show itself on its first turn (<see cref="Engine.Values.BarrierValues.ShownOnFirstTurn"/>).</summary>
-    private bool _unshown;
+    /// <summary>What it is doing, which is what it shows; none before it is in a room.</summary>
+    private Engine.Actors.Components.StateMachine<Barrier>? _stage;
 
     /// <summary>What it has left before it opens; full again each time it is shut, and 1 while it is plain.</summary>
     private int _health;
@@ -152,12 +168,6 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
 
     /// <summary>What plays the look it shows now; null while it shows nothing.</summary>
     private TimelinePlayer? _showing;
-
-    /// <summary>The name of the look it shows now, as "closed", without the "plain_" of a plain one; its data may have no timeline for it.</summary>
-    private string _showingName = "";
-
-    /// <summary>Whether it is opening still: open, and in the way until that has played.</summary>
-    private bool _opening;
 
     /// <summary>
     /// Whether it has ended a move to open or shut and has yet to show where the move ended through one whole update:
@@ -191,7 +201,7 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
     public virtual bool IsOpen { get; private set; }
 
     /// <summary>Whether the barrier is open and has finished showing itself opening.</summary>
-    public virtual bool HasOpened => IsOpen && !_opening;
+    public virtual bool HasOpened => IsOpen && _stage?.Current is not Opening;
 
     /// <summary>Whether the barrier's solid part, where it stands, lies over any of <paramref name="area"/>, blocking just now or not.</summary>
     /// <param name="area">A part of the room, in its pixels, as what an item takes up or the player's body.</param>
@@ -229,7 +239,8 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
         _health = Values.MaxHealth;
         IsOpen = false;
         _plain = false;
-        (_showing, _showingName, _opening, _appearing, _toldWhileHeld, _lastHit, _unshown, _settling) = (null, "", false, false, null, null, false, false);
+        _stage = new Engine.Actors.Components.StateMachine<Barrier>(this, new Unseen(showsOnFirstTurn: false));
+        (_showing, _appearing, _toldWhileHeld, _lastHit, _settling) = (null, false, null, null, false);
         _solidWhole = EntityNode.ColliderOf(this, ColliderRole.Solid)?.Rect;
         SetSolid(true);
         if (IsRemembered)
@@ -243,7 +254,7 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
             }
         }
 
-        if (PlainOnce.Length > 0 && Room.Session.Progress.Has(PlainOnce))
+        if (PlainOnce.Length > 0 && Room.Progress.Has(PlainOnce))
             (_plain, _health) = (true, 1);
 
         // One its condition holds open stands open for now: it is not gone, and nothing is remembered or told.
@@ -291,7 +302,7 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
         // One that shows itself on its first turn stands aside, unseen, until then.
         if (!IsOpen && Values.ShownOnFirstTurn)
         {
-            _unshown = true;
+            Stage.Of(this).ChangeTo(new Unseen(showsOnFirstTurn: true));
             SetSolid(false);
             foreach (ActorVisual visual in EntityNode.ChildrenOf<ActorVisual>(this))
                 visual.SetShown(false);
@@ -315,7 +326,7 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
     /// <summary>Whether hits of a side can land on it now: not the enemies', and none while it is open or not shown yet.</summary>
     /// <param name="side">Whose hit it is: the player's, the enemies' or the room's.</param>
     /// <returns>True where one can.</returns>
-    public virtual bool IsHitBy(HitSide side) => side != HitSide.Enemies && !IsOpen && !_unshown;
+    public virtual bool IsHitBy(HitSide side) => side != HitSide.Enemies && !IsOpen && _stage?.Current is not Unseen { ShowsOnFirstTurn: true };
 
     /// <summary>Its blocks are the room's.</summary>
     public virtual bool IsOfTheRoom => true;
@@ -353,7 +364,7 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
         // the blast (#4374). While the room's objects are held still it waits for their first turn after, so that no
         // door or gate opens until they are let go.
         int damage = !_plain ? DamageFrom(hit) : _plainOpenedBy.Count == 0 || hit.CarriesAny(_plainOpenedBy) ? 1 : 0;
-        _lastHit = Room.Session.Definition.PlayRules.BarrierTakesOnlyLastHit ? damage : Math.Max(0, _lastHit ?? 0) + Math.Max(0, damage);
+        _lastHit = Room.Definition.PlayRules.BarrierTakesOnlyLastHit ? damage : Math.Max(0, _lastHit ?? 0) + Math.Max(0, damage);
         if (damage <= 0)
         {
             Sound(RefusedSound);
@@ -370,7 +381,7 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
     /// taken once the player's shots have all moved, before the player moves, and it takes one that came later as its
     /// own turn begins.
     /// </summary>
-    internal virtual void TakeLastHit()
+    public virtual void TakeLastHit()
     {
         if (_lastHit is > 0 and int damage && !IsOpen)
             TakeDamage(damage);
@@ -423,9 +434,10 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
         Remember();
         Sound(Values.OpenSound);
         // One that shows itself opening goes on blocking until it has.
-        _opening = _timelines.Has("opening");
-        if (_opening)
+        if (_timelines.Has("opening"))
+        {
             Show("opening");
+        }
         else
         {
             SetSolid(false);
@@ -455,7 +467,6 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
     protected virtual void Shut(bool heard = true)
     {
         IsOpen = false;
-        _opening = false;
         _health = _plain ? 1 : Values.MaxHealth;
         SetSolid(true);
         if (heard)
@@ -466,9 +477,8 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
     protected override void OnStep()
     {
         // One yet to show itself does so as its first turn begins, and stands in the way from then on.
-        if (_unshown)
+        if (_stage?.Current is Unseen { ShowsOnFirstTurn: true })
         {
-            _unshown = false;
             SetSolid(true);
             foreach (ActorVisual visual in EntityNode.ChildrenOf<ActorVisual>(this))
                 visual.SetShown(true);
@@ -490,7 +500,7 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
             SetSolid(false);
         StepLook();
 
-        if (Values.OpensAroundPlayer && !IsOpen && _showingName == "closed" && EntityNode.ColliderOf(this, ColliderRole.Solid) is { } around
+        if (Values.OpensAroundPlayer && !IsOpen && _stage?.Current is Closed && EntityNode.ColliderOf(this, ColliderRole.Solid) is { } around
             && around.RoomRect.Contains(Room.Player.Position.X.Whole, Room.Player.Position.Y.Whole))
         {
             Open();
@@ -521,66 +531,259 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
     /// played from this very update. Coming out of a look it rests in, it looks about it: shut, it opens if the
     /// player is near and nothing holds it shut; open, it closes if they are not near, or if it is held shut.
     /// </summary>
-    protected virtual void FollowNearLook()
+    protected virtual void FollowNearLook() => (Stage.Of(this).Current as Stage)?.FollowNear(this);
+
+    /// <summary>
+    /// What it is doing, which is also what it shows: each is named for its look. What follows a look that has played
+    /// out, and what it does meanwhile, is the stage's to say; nothing reads a look's name to decide it.
+    /// </summary>
+    /// <param name="look">The name of the look it shows, without the "plain_" of a plain one; its data may have no timeline for it.</param>
+    private abstract class Stage(string look) : Engine.Actors.Components.State<Barrier>
     {
-        switch (_showingName)
+        /// <summary>The name of the look it shows.</summary>
+        public string Look => look;
+
+        /// <summary>The stages of a barrier that is in a room.</summary>
+        /// <param name="owner">The barrier.</param>
+        /// <exception cref="InvalidOperationException">It is not in a room.</exception>
+        public static Engine.Actors.Components.StateMachine<Barrier> Of(Barrier owner) =>
+            owner._stage ?? throw new InvalidOperationException($"The barrier \"{owner.Name}\" is not in a room.");
+
+        /// <summary>The stage of a look's name.</summary>
+        /// <param name="look">The look's name; one the barrier itself gives no meaning is shown and nothing more.</param>
+        public static Stage Showing(string look) => look switch
         {
-            case "closed" when PlayerIsNear && !IsSealed:
-                // It opens for now, not for good: nothing is remembered and nothing is told.
-                IsOpen = true;
-                Sound(Values.OpenSound);
-                _opening = _timelines.Has("opening");
-                if (_opening)
-                    Take("opening");
-                else
+            "closed" => new Closed(),
+            "sealed" => new Sealed(),
+            "sealing" => new Sealing(),
+            "hurt" => new Hurt(),
+            "opening" => new Opening(),
+            "open" => new StandingOpen(),
+            "closing" => new Closing(),
+            "closing_behind" => new ClosingBehind(),
+            "held_open" => new HeldOpen(),
+            "let_go" => new LetGo(),
+            _ => new Other(look),
+        };
+
+        /// <summary>Whether one that opens when the player is near goes on from it by looking about it (<see cref="FollowNear"/>), as its look has played through.</summary>
+        protected virtual bool LooksAbout => false;
+
+        /// <summary>Whether, shut, it changes between looking shut and looking held shut as its condition does.</summary>
+        protected virtual bool ShowsItsHold => false;
+
+        /// <summary>Goes on from its look, played out: nothing, for one it rests in.</summary>
+        /// <param name="owner">The barrier.</param>
+        protected virtual void Follow(Barrier owner)
+        {
+        }
+
+        /// <summary>For one that opens when the player is near: goes on from its look, played out, the look that follows played from this very update.</summary>
+        /// <param name="owner">The barrier.</param>
+        public virtual void FollowNear(Barrier owner) => owner.Take(owner.IsSealed ? "sealed" : "closed");
+
+        /// <inheritdoc/>
+        public sealed override Engine.Actors.Components.State<Barrier> Step(Barrier owner)
+        {
+            TimelinePlayer showing = owner._showing ?? throw new InvalidOperationException($"The barrier \"{owner.Name}\" shows nothing to move on.");
+            if (showing.IsOver && owner.OpensWhenNear > 0 && LooksAbout)
+            {
+                owner.FollowNearLook();
+            }
+            else if (showing.IsOver)
+            {
+                Follow(owner);
+            }
+            else if (!owner.WaitsToShut(showing))
+            {
+                // A look may say, step by step, how the barrier stands in the way meanwhile.
+                owner.StandAs(showing.Step());
+                if (owner.OpensWhenNear == 0 && ShowsItsHold)
                 {
-                    LetThrough();
-                    Take("open");
+                    // Shut and held shut may look different, and it changes between them as its condition does. One
+                    // that opens when the player is near looks at its condition as its looks play through.
+                    string wanted = owner.IsSealed && owner._timelines.Has("sealed") ? "sealed" : "closed";
+                    if (wanted != Look)
+                        owner.Show(wanted);
                 }
+            }
 
-                break;
-
-            case "opening":
-                _opening = false;
-                LetThrough();
-                Take("open");
-                break;
-
-            case "open":
-                // Looking for the first time since its room was set up, it is shut at once; after that it shows
-                // itself closing. Held shut, it shuts however near the player is, showing that where it can.
-                bool first = _appearing;
-                _appearing = false;
-                if (ConditionHoldsShut)
-                {
-                    Shut();
-                    Take(_timelines.Has("sealing") ? "sealing" : "sealed");
-                }
-                else if (PlayerIsNear)
-                    Take("open");
-                else
-                {
-                    Shut();
-                    Take(!first && _timelines.Has("closing") ? "closing" : "closed");
-                }
-
-                break;
-
-            default:
-                Take(IsSealed ? "sealed" : "closed");
-                break;
+            return Of(owner).Current;
         }
     }
 
+    /// <summary>It has shown nothing yet since its room was set up.</summary>
+    /// <param name="showsOnFirstTurn">Whether it is shut and has yet to show itself on its first turn (<see cref="Engine.Values.BarrierValues.ShownOnFirstTurn"/>), standing aside until then.</param>
+    private sealed class Unseen(bool showsOnFirstTurn) : Stage("")
+    {
+        /// <summary>Whether it is shut and has yet to show itself on its first turn.</summary>
+        public bool ShowsOnFirstTurn => showsOnFirstTurn;
+    }
+
+    /// <summary>It shows a look the barrier itself gives no meaning.</summary>
+    /// <param name="look">The look's name.</param>
+    private sealed class Other(string look) : Stage(look);
+
+    /// <summary>Shut. One that opens when the player is near opens for them, where nothing holds it shut.</summary>
+    private sealed class Closed() : Stage("closed")
+    {
+        /// <inheritdoc/>
+        protected override bool LooksAbout => true;
+
+        /// <inheritdoc/>
+        protected override bool ShowsItsHold => true;
+
+        /// <inheritdoc/>
+        public override void FollowNear(Barrier owner)
+        {
+            if (!owner.PlayerIsNear || owner.IsSealed)
+            {
+                base.FollowNear(owner);
+                return;
+            }
+
+            // It opens for now, not for good: nothing is remembered and nothing is told.
+            owner.IsOpen = true;
+            owner.Sound(owner.Values.OpenSound);
+            if (owner._timelines.Has("opening"))
+            {
+                owner.Take("opening");
+            }
+            else
+            {
+                owner.LetThrough();
+                owner.Take("open");
+            }
+        }
+    }
+
+    /// <summary>Shut, and held shut by its condition.</summary>
+    private sealed class Sealed() : Stage("sealed")
+    {
+        /// <inheritdoc/>
+        protected override bool LooksAbout => true;
+
+        /// <inheritdoc/>
+        protected override bool ShowsItsHold => true;
+    }
+
+    /// <summary>Showing itself being held shut.</summary>
+    private sealed class Sealing() : Stage("sealing")
+    {
+        /// <inheritdoc/>
+        protected override bool LooksAbout => true;
+
+        /// <inheritdoc/>
+        protected override void Follow(Barrier owner) => owner.Show(owner.IsSealed ? "sealed" : "closed");
+    }
+
+    /// <summary>Hurt by a hit that did not open it.</summary>
+    private sealed class Hurt() : Stage("hurt")
+    {
+        /// <inheritdoc/>
+        protected override void Follow(Barrier owner) => owner.Show(owner.IsSealed ? "sealed" : "closed");
+    }
+
+    /// <summary>Opening still: open, and in the way until that has played.</summary>
+    private sealed class Opening() : Stage("opening")
+    {
+        /// <inheritdoc/>
+        protected override bool LooksAbout => true;
+
+        /// <inheritdoc/>
+        protected override void Follow(Barrier owner)
+        {
+            owner.SetSolid(false);
+            owner.Show("open");
+            owner._settling = true;
+        }
+
+        /// <inheritdoc/>
+        public override void FollowNear(Barrier owner)
+        {
+            owner.LetThrough();
+            owner.Take("open");
+        }
+    }
+
+    /// <summary>Open. One that opens when the player is near closes once they are not, or once it is held shut.</summary>
+    private sealed class StandingOpen() : Stage("open")
+    {
+        /// <inheritdoc/>
+        protected override bool LooksAbout => true;
+
+        /// <inheritdoc/>
+        public override void FollowNear(Barrier owner)
+        {
+            // Looking for the first time since its room was set up, it is shut at once; after that it shows
+            // itself closing. Held shut, it shuts however near the player is, showing that where it can.
+            bool first = owner._appearing;
+            owner._appearing = false;
+            if (owner.ConditionHoldsShut)
+            {
+                owner.Shut();
+                owner.Take(owner._timelines.Has("sealing") ? "sealing" : "sealed");
+            }
+            else if (owner.PlayerIsNear)
+            {
+                owner.Take("open");
+            }
+            else
+            {
+                owner.Shut();
+                owner.Take(!first && owner._timelines.Has("closing") ? "closing" : "closed");
+            }
+        }
+    }
+
+    /// <summary>Closing.</summary>
+    private sealed class Closing() : Stage("closing")
+    {
+        /// <inheritdoc/>
+        protected override bool LooksAbout => true;
+
+        /// <inheritdoc/>
+        protected override void Follow(Barrier owner)
+        {
+            owner.Show(owner.IsSealed ? "sealed" : "closed");
+            owner._settling = true;
+        }
+    }
+
+    /// <summary>Open behind the player who has just come in through it, and closing as its look says.</summary>
+    private sealed class ClosingBehind() : Stage("closing_behind")
+    {
+        /// <inheritdoc/>
+        protected override void Follow(Barrier owner) => owner.Show(owner.IsSealed ? "sealed" : "closed");
+    }
+
     /// <summary>
-    /// Stops standing in the way, having opened. One that takes its turns with the enemies was counted, as the update
-    /// opened, among what the player can run into, which is listed once an update before any enemy
-    /// takes its turn: its solid part stands out the update, stopping the player once more, and is taken away as its
-    /// next turn begins. Nothing else of it is met from now on.
+    /// Held open by its condition, which is looked at each time the look has played through. Held still, the look plays
+    /// again; let go, it plays the look that ends in its being shut. Either is played from that very update.
+    /// </summary>
+    private sealed class HeldOpen() : Stage("held_open")
+    {
+        /// <inheritdoc/>
+        protected override void Follow(Barrier owner) => owner.Take(owner.HeldOpenBy is { } hold && hold.IsTrue(owner.Room) ? "held_open" : "let_go");
+    }
+
+    /// <summary>Let go by the condition that held it open: its look ends in its being shut.</summary>
+    private sealed class LetGo() : Stage("let_go")
+    {
+        /// <inheritdoc/>
+        protected override void Follow(Barrier owner) => owner.Show(owner.IsSealed ? "sealed" : "closed");
+    }
+
+    /// <summary>
+    /// Stops standing in the way, having opened. Where the game's rules say so
+    /// (<see cref="Core.PlayRules.BarrierAmongEnemiesStandsOutItsUpdate"/>), one that takes its turns with the enemies
+    /// is counted on, as it was when the update opened, among what the player can run into: its solid part stands out
+    /// the update, stopping the player once more, and is taken away as its next turn begins. Nothing else of it is met
+    /// from now on.
     /// </summary>
     protected virtual void LetThrough()
     {
-        if (!ActsWithEnemies)
+        if (!ActsWithEnemies || !Room.Definition.PlayRules.BarrierAmongEnemiesStandsOutItsUpdate)
         {
             SetSolid(false);
             return;
@@ -627,7 +830,7 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
                 // Told while it is still opening or closing, or before it has come to rest from either, it takes no
                 // notice: it answers only at rest, the move's end shown through an update, and what tells it before
                 // then is cleared as it rests.
-                if (_settling || _showingName is "opening" or "closing" && _showing is { IsOver: false })
+                if (_settling || _stage?.Current is Opening or Closing && _showing is { IsOver: false })
                     break;
                 if (IsOpen)
                     Close();
@@ -673,51 +876,7 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
         // Where a move ended has been shown through an update once this one is played: it is at rest after it.
         bool restsAfterThis = _settling;
 
-        if (_showing.IsOver && OpensWhenNear > 0 && _showingName is "closed" or "opening" or "open" or "closing" or "sealing" or "sealed")
-        {
-            FollowNearLook();
-        }
-        else if (_showing.IsOver)
-        {
-            switch (_showingName)
-            {
-                case "opening":
-                    _opening = false;
-                    SetSolid(false);
-                    Show("open");
-                    _settling = true;
-                    break;
-                case "closing":
-                    Show(IsSealed ? "sealed" : "closed");
-                    _settling = true;
-                    break;
-                case "closing_behind":
-                case "hurt":
-                case "sealing":
-                case "let_go":
-                    Show(IsSealed ? "sealed" : "closed");
-                    break;
-                case "held_open":
-                    // Its hold is looked at each time the look has played through. Held still, the look plays again;
-                    // let go, it plays the look that ends in its being shut. Either is played from this very update.
-                    Take(HeldOpenBy is { } hold && hold.IsTrue(Room) ? "held_open" : "let_go");
-                    break;
-            }
-        }
-        else if (!WaitsToShut(_showing))
-        {
-            // A look may say, step by step, how the barrier stands in the way meanwhile.
-            StandAs(_showing.Step());
-
-            if (OpensWhenNear == 0 && _showingName is "closed" or "sealed")
-            {
-                // Shut and held shut may look different, and it changes between them as its condition does. One
-                // that opens when the player is near looks at its condition as its looks play through.
-                string wanted = IsSealed && _timelines.Has("sealed") ? "sealed" : "closed";
-                if (wanted != _showingName)
-                    Show(wanted);
-            }
-        }
+        Stage.Of(this).Step();
 
         if (_showing is not null)
         {
@@ -733,7 +892,7 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
     /// <param name="showing">What plays its look, held where it is while this says so.</param>
     /// <returns>True while it is to wait.</returns>
     protected virtual bool WaitsToShut(TimelinePlayer showing) =>
-        ShutsOnceClear && IsOpen && _showingName == "let_go" && showing.IsAtStepStart && showing.Current.Cues.Contains("shut") && Covers(Room.Player.BodyRect);
+        ShutsOnceClear && IsOpen && _stage?.Current is LetGo && showing.IsAtStepStart && showing.Current.Cues.Contains("shut") && Covers(Room.Player.BodyRect);
 
     /// <summary>Takes up the look of that name and plays its first update on this one.</summary>
     /// <param name="name">The look's name, as <see cref="Show"/> takes it.</param>
@@ -754,7 +913,8 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
         if (name == "open" && shown.Length == 0)
         {
             // With no look for being open it simply is not there.
-            (_showing, _showingName) = (null, name);
+            _showing = null;
+            Stage.Of(this).ChangeTo(Stage.Showing(name));
             foreach (ActorVisual visual in EntityNode.ChildrenOf<ActorVisual>(this))
                 visual.Show("");
             return;
@@ -762,11 +922,13 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
 
         if (shown.Length == 0)
         {
-            (_showing, _showingName) = (null, name);
+            _showing = null;
+            Stage.Of(this).ChangeTo(Stage.Showing(name));
             return;
         }
 
-        (_showing, _showingName) = (new TimelinePlayer(_timelines.Get(Named(shown))), shown);
+        _showing = new TimelinePlayer(_timelines.Get(Named(shown)));
+        Stage.Of(this).ChangeTo(Stage.Showing(shown));
         foreach (ActorVisual visual in EntityNode.ChildrenOf<ActorVisual>(this))
             visual.Show(_showing.Shown);
 

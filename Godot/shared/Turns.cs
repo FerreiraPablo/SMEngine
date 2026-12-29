@@ -9,13 +9,6 @@ public static class Turns
     /// <summary>How many angle steps make a full turn.</summary>
     public const int PerTurn = 256;
 
-    /// <summary>
-    /// The sine of each step of the first half turn, in 256ths, cut off toward nothing, and short of whole except at
-    /// the quarter turn itself: the sine of a game that keeps its sines in a small table.
-    /// </summary>
-    private static readonly int[] CoarseHalfWave =
-        [.. Enumerable.Range(0, PerTurn / 2).Select(step => step == PerTurn / 4 ? 256 : Math.Min(255, (int)(256m * UnitHalfWave(step))))];
-
     /// <summary>The sine of each step of the first half turn, in 256ths, to the nearest.</summary>
     private static readonly int[] NearestHalfWave = [.. Enumerable.Range(0, PerTurn / 2).Select(step => (int)Math.Round(256m * UnitHalfWave(step), MidpointRounding.AwayFromZero))];
 
@@ -25,15 +18,6 @@ public static class Turns
         int wrapped = Wrap(angle);
         int half = PerTurn / 2;
         return wrapped >= half ? -NearestHalfWave[wrapped - half] : NearestHalfWave[wrapped];
-    }
-
-    /// <summary>The sine of <paramref name="angle"/> in 256ths, as a coarse sine takes it: -256 through 256.</summary>
-    /// <param name="angle">The angle, in 256ths of a turn; any number, past a turn or below nothing too.</param>
-    public static int CoarseSine(int angle)
-    {
-        int wrapped = Wrap(angle);
-        int half = PerTurn / 2;
-        return wrapped >= half ? -CoarseHalfWave[wrapped - half] : CoarseHalfWave[wrapped];
     }
 
     /// <summary>An angle brought into 0 through one step short of a full turn.</summary>

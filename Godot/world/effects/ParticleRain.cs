@@ -210,7 +210,7 @@ public partial class ParticleRain : OverlayEffect, ISeenInItsPlace, ISteppedLook
     {
         if (_room is not { } room)
             return;
-        PixelRect shown = room.Session.Shown.RectOf(room.Session.Camera);
+        PixelRect shown = room.Shown.RectOf(room.Camera);
         if (_over != shown)
         {
             LieOver(room, shown);
@@ -221,7 +221,7 @@ public partial class ParticleRain : OverlayEffect, ISeenInItsPlace, ISteppedLook
         if (!IsActive)
             return;
         float farLit = Math.Min(1, 0.5f + _flash);
-        Color shining = room.Session.Light.Shining;
+        Color shining = room.Light.Shining;
         _bolt.DrawOver(shown, _flash, farLit, shining);
         _distant.DrawAs(_flash, farLit, shining);
         _lift.DrawOver(shown, farLit, shining);
@@ -269,12 +269,12 @@ public partial class ParticleRain : OverlayEffect, ISeenInItsPlace, ISteppedLook
     {
         if (_room is not { } room)
             return;
-        PixelRect shown = room.Session.Shown.RectOf(room.Session.Camera);
+        PixelRect shown = room.Shown.RectOf(room.Camera);
         const float seconds = Engine.Core.GameSession.LookClockStep;
         Fall(room);
         _lightning ??= [.. room.GetChildren().OfType<ColourEffect>().Where(effect => LightningEffect.Length > 0 && effect.EffectName == LightningEffect)];
         float flash = Array.Find(_lightning, static effect => effect.IsActive)?.Brightness ?? 0;
-        _flash = room.Session.Light.SoftensFlashes ? SoftFlashes.Steadied(_flash, flash, peak: 1) : flash;
+        _flash = room.Light.SoftensFlashes ? SoftFlashes.Steadied(_flash, flash, peak: 1) : flash;
         _bolt.Step(room, shown, IsActive, _flash, _chance);
         if (_over is null)
             LieOver(room, shown);
@@ -383,7 +383,7 @@ public partial class ParticleRain : OverlayEffect, ISeenInItsPlace, ISteppedLook
     /// <summary>Whether rain that always falls in its room's version or not (<paramref name="always"/>) falls now in <paramref name="room"/>: always, or as the session's weather has it.</summary>
     /// <param name="always">Whether it always falls in the room's version.</param>
     /// <param name="room">The room, whose session has the weather.</param>
-    internal static bool Falls(bool always, Room room) => always || room.Session.Weather.Raining;
+    internal static bool Falls(bool always, Room room) => always || room.Weather.Raining;
 
     /// <summary>What a look that takes its place sees of it in <paramref name="room"/>: whether it falls now, by its own conditions.</summary>
     /// <param name="room">The room it is placed in.</param>

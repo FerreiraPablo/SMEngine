@@ -31,7 +31,7 @@ namespace Engine.World;
 /// so it can be switched at any update.
 /// </para>
 /// </remarks>
-public partial class OverlayEffect : RoomEffect
+public partial class OverlayEffect : RoomEffect, IStepsAsUpdateOpens
 {
     /// <summary>The data file of its look; empty for an effect that shows nothing.</summary>
     [Export(PropertyHint.File)]
@@ -85,7 +85,7 @@ public partial class OverlayEffect : RoomEffect
 
             // The wind is read from the number last drawn and draws none: what is only for show never moves the
             // room's chance on.
-            _drift.X += winds[room.Session.Random.Last.Part(windsFrom, digits)].ToDisplay();
+            _drift.X += winds[room.Random.Last.Part(windsFrom, digits)].ToDisplay();
         }
 
         _followsRoom = look.FollowsRoom.ToDisplay();
@@ -156,7 +156,7 @@ public partial class OverlayEffect : RoomEffect
     };
 
     /// <inheritdoc/>
-    protected override void OnStep(Room room)
+    public void StepAsUpdateOpens(Room room)
     {
         if (_player is null)
             return;

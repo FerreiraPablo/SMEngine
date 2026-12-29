@@ -24,7 +24,8 @@ public sealed class ChainSwing : IChainRule
         internal Joint(ChainSwing of, Pixels rest, Pixels longest, int angle, Joint? previous)
         {
             (_of, Rest, Longest, Angle, Previous, Distance) = (of, rest, longest, angle, previous, rest);
-            (Stagger, Direction) = (of.FirstStagger, -1);
+            Direction = -1;
+            _motion = new StateMachine<Joint>(this, new Resting(of.FirstStagger));
             if (previous is not null)
                 previous.Next = this;
         }
@@ -57,7 +58,10 @@ public sealed class ChainSwing : IChainRule
         public PixelOffset Offset { get; private set; }
 
         /// <summary>Whether it is in motion: waiting its turn to swing, or swinging.</summary>
-        public bool Active => State != Swinging.Resting;
+        public bool Active => _motion.Current is not Resting;
+
+        /// <summary>Whether it rests, waits its turn to swing, or swings.</summary>
+        private readonly StateMachine<Joint> _motion;
 
         /// <summary>The way it swings: 1 toward the right, -1 toward the left.</summary>
         public int Direction { get; internal set; }
@@ -65,15 +69,104 @@ public sealed class ChainSwing : IChainRule
         /// <summary>The way it points: its own angle added to that of the joint before it.</summary>
         public int Pointing => Turns.Wrap(Previous is null ? Angle : Angle + Previous.Angle);
 
-        internal Swinging State { get; set; }
-
-        internal int Stagger { get; set; }
-
         /// <summary>Sets it in motion, to swing when its turn comes; nothing for one in motion already.</summary>
         public void Activate()
         {
-            if (State == Swinging.Resting)
-                State = Swinging.Staggering;
+            if (_motion.Current is Resting resting)
+                _motion.ChangeTo(new Staggering(resting.Stagger));
+        }
+
+        /// <summary>Swings it for one update.</summary>
+        internal void Swing() => _motion.Step();
+
+        /// <summary>At rest: it is laid where it hangs, and waits to be set in motion.</summary>
+        /// <param name="stagger">How far through its wait it begins when it is next set in motion.</param>
+        private sealed class Resting(int stagger) : State<Joint>
+        {
+            /// <summary>How far through its wait it begins when it is next set in motion.</summary>
+            public int Stagger => stagger;
+
+            /// <inheritdoc/>
+            public override State<Joint> Step(Joint owner)
+            {
+                owner.Lay();
+                return this;
+            }
+        }
+
+        /// <summary>Set in motion and waiting its turn to swing; when that comes the next joint begins to wait for its own.</summary>
+        /// <param name="stagger">How far through its wait it begins.</param>
+        private sealed class Staggering(int stagger) : State<Joint>
+        {
+            /// <summary>How far through its wait it is.</summary>
+            private int _stagger = stagger;
+
+            /// <inheritdoc/>
+            public override State<Joint> Step(Joint owner)
+            {
+                ChainSwing of = owner._of;
+                if (_stagger < of.JointSpacing)
+                {
+                    _stagger += of.SwingStep;
+                    return this;
+                }
+
+                if (owner.Next is { } next)
+                {
+                    next.Activate();
+                    next.Direction = owner.Direction;
+                }
+
+                // It swings on the update its turn comes.
+                return new Swinging().Step(owner);
+            }
+        }
+
+        /// <summary>Swinging: between the chain's limits, or lashing out to its target, at which it comes to rest once the joint before it has.</summary>
+        private sealed class Swinging : State<Joint>
+        {
+            /// <inheritdoc/>
+            public override State<Joint> Step(Joint owner)
+            {
+                ChainSwing of = owner._of;
+                int direction = owner.Direction;
+                int swung = owner.Angle + direction * of.SwingStep;
+                int limit = direction < 0 ? of.Limits.Leftward : of.Limits.Rightward;
+                int? target = direction < 0 ? of.LeftwardTarget : of.RightwardTarget;
+                if (target is { } aimed)
+                {
+                    owner.TargetDistance = of.LashStretch;
+                    if (Reaches(swung, aimed, direction))
+                    {
+                        if (owner.Previous is not { Active: true })
+                        {
+                            // The lash ends joint by joint, each coming to rest once the one before it has.
+                            owner.Angle = aimed;
+                            owner.Direction = -direction;
+                            return new Resting(0);
+                        }
+
+                        owner.Direction = -direction;
+                        owner.Angle = limit;
+                    }
+                    else
+                    {
+                        owner.Angle = swung;
+                    }
+                }
+                else if (Reaches(swung, limit, direction))
+                {
+                    owner.Direction = -direction;
+                    owner.Angle = limit;
+                }
+                else
+                {
+                    owner.Angle = swung;
+                }
+
+                owner.Lay();
+                return this;
+            }
         }
 
         /// <summary>Its offset is its whole pixels of distance laid along the way it points.</summary>
@@ -82,13 +175,6 @@ public sealed class ChainSwing : IChainRule
             int reach = Distance.Whole;
             Offset = PixelOffset.FromWhole(_of.Reach(Pointing, reach), _of.Reach(Pointing + Turns.PerTurn / 4, reach));
         }
-    }
-
-    internal enum Swinging
-    {
-        Resting,
-        Staggering,
-        Swinging,
     }
 
     private readonly List<Joint> _joints = [];
@@ -180,7 +266,7 @@ public sealed class ChainSwing : IChainRule
     public void Swing()
     {
         foreach (Joint joint in _joints)
-            Swing(joint);
+            joint.Swing();
     }
 
     /// <summary>
@@ -217,68 +303,6 @@ public sealed class ChainSwing : IChainRule
 
     private PixelPosition Held(PixelPosition chained) =>
         HeldAcross is { } across ? new PixelPosition(Pixels.FromWhole(across), chained.Y) : chained;
-
-    private void Swing(Joint joint)
-    {
-        if (joint.Active)
-        {
-            if (joint.State != Swinging.Swinging)
-            {
-                // It waits its turn; when that comes the next joint begins to wait for its own.
-                if (joint.Stagger < JointSpacing)
-                {
-                    joint.Stagger += SwingStep;
-                    return;
-                }
-
-                joint.State = Swinging.Swinging;
-                if (joint.Next is { } next)
-                {
-                    next.Activate();
-                    next.Direction = joint.Direction;
-                }
-            }
-
-            int direction = joint.Direction;
-            int swung = joint.Angle + direction * SwingStep;
-            int limit = direction < 0 ? Limits.Leftward : Limits.Rightward;
-            int? target = direction < 0 ? LeftwardTarget : RightwardTarget;
-            if (target is { } aimed)
-            {
-                joint.TargetDistance = LashStretch;
-                if (Reaches(swung, aimed, direction))
-                {
-                    if (joint.Previous is not { Active: true })
-                    {
-                        // The lash ends joint by joint, each coming to rest once the one before it has.
-                        joint.Angle = aimed;
-                        joint.State = Swinging.Resting;
-                        joint.Stagger = 0;
-                        joint.Direction = -direction;
-                        return;
-                    }
-
-                    joint.Direction = -direction;
-                    joint.Angle = limit;
-                }
-                else
-                {
-                    joint.Angle = swung;
-                }
-            }
-            else if (Reaches(swung, limit, direction))
-            {
-                joint.Direction = -direction;
-                joint.Angle = limit;
-            }
-            else
-            {
-                joint.Angle = swung;
-            }
-        }
-
-        joint.Lay();
-    }
 
     private static bool Reaches(int angle, int bound, int direction) => direction < 0 ? angle <= bound : angle >= bound;
 }

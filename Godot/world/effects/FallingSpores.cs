@@ -86,7 +86,7 @@ public partial class FallingSpores : OverlayEffect, Engine.Looks.IOnlyLook, Engi
         _updates = 0;
         OverlayLookData look = ReadLook(room.Content, LookFile);
         FrameTimeline timeline = ContentLibrary.Made(LookFile, () => FrameTimeline.From(look.Timeline));
-        ContentLibrary pictures = room.Session.Content.DrawnWith(room.Terrain.Graphics);
+        ContentLibrary pictures = room.PlainContent.DrawnWith(room.Terrain.Graphics);
         _kinds = PetalsOf([.. timeline.Steps.Select(step => pictures.LoadTexture(step.Picture))]);
         _updatesEach = timeline.Steps[0].Updates;
         _drift = new Vector2(look.Drift.X.ToDisplay(), look.Drift.Y.ToDisplay());
@@ -256,7 +256,7 @@ public partial class FallingSpores : OverlayEffect, Engine.Looks.IOnlyLook, Engi
     {
         if (_room is { } room && _kinds.Count > 0)
         {
-            PixelRect view = room.Session.Shown.RectOf(room.Session.Camera);
+            PixelRect view = room.Shown.RectOf(room.Camera);
             Rect2 area = room.DrawnArea;
             LieAbout(area, view);
             if (_updates > 0)

@@ -23,7 +23,7 @@ namespace Engine.World;
 /// back, once its <see cref="EndsWhen"/> holds; and on every update its <see cref="RestartsWhile"/> holds it begins
 /// again at its first step.
 /// </remarks>
-public partial class ColourEffect : RoomEffect
+public partial class ColourEffect : RoomEffect, IStepsAsUpdateOpens
 {
     /// <summary>The data file of its steps.</summary>
     [Export(PropertyHint.File)]
@@ -128,12 +128,12 @@ public partial class ColourEffect : RoomEffect
     }
 
     /// <inheritdoc/>
-    protected override void OnStep(Room room)
+    public void StepAsUpdateOpens(Room room)
     {
         ColourSteps colours = Colours;
         // With SOFT FLASHES its colours are neared a fifth an update, not shown at once: only what is shown, which nothing
         // of play reads; its steps, their sounds and when it ends are as they are.
-        colours.Steadies = room.Session.Light.SoftensFlashes;
+        colours.Steadies = room.Light.SoftensFlashes;
 
         // Its first update shows its first step.
         if (!colours.HasBegun)
@@ -175,7 +175,7 @@ public partial class ColourEffect : RoomEffect
     private static void Ask(Room room, string sound)
     {
         if (sound.Length > 0)
-            room.Session.Sounds.Request(sound, channel: "room");
+            room.Sounds.Request(sound, channel: "room");
     }
 
     /// <summary>Ends the effect: its colours are taken back, and it begins at its first step if started again.</summary>

@@ -25,7 +25,7 @@ public sealed class PlatformChecks
         world.Setup();
         world.Step(20);
         Expect.Equal(44, platform.Position.Y.Whole);
-        Expect.Equal(Platform.Doing.AtFarEnd, platform.Does);
+        Expect.True(platform.IsAtFarEnd);
     }
 
     [Check]

@@ -19,6 +19,9 @@ namespace Engine.World;
 [Tool]
 public partial class TurningFloor : Backdrop
 {
+    /// <summary>A floor is the picture of the room's rock, not what lies behind it.</summary>
+    public override bool LiesBehindRoom => false;
+
     /// <summary>
     /// The point of the floor its picture's top-left corner lies at: the floor's own corner, or for a picture that
     /// reaches past it above or to the left, a point before it, so that the floor's points stay where they are.
@@ -204,6 +207,22 @@ public partial class TurningFloor : Backdrop
         // where the floor lies in the room.
         Position = LiesAt + centre - scroll - centre.Rotated((float)radians) * size;
         Redraw();
+    }
+
+    /// <summary>
+    /// Shows the floor as a view counted the cartridge's way has it, if the floor is shown at all: its turn and its
+    /// distance in 256ths, and its scroll by whole pixels only. At its very nearest one point of it fills the screen.
+    /// </summary>
+    /// <param name="angle">How far it is turned clockwise from level, in 256ths of a whole turn.</param>
+    /// <param name="size">How far away it is, in 256ths of its picture's own size; anything under 1 is taken as 1.</param>
+    /// <param name="centre">The point of the floor that stays in its place but for the scroll, in the floor's pixels.</param>
+    /// <param name="scrollX">How far it is moved left, in the pixels it is shown in; only the whole pixels count.</param>
+    /// <param name="scrollY">How far it is moved up, in the pixels it is shown in; only the whole pixels count.</param>
+    public void TurnIn256ths(int angle, int size, Vector2 centre, double scrollX, double scrollY)
+    {
+        if (!Visible)
+            return;
+        Turn(angle * Math.Tau / 256, Math.Max(size, 1) / 256.0, centre, new Vector2((float)Math.Floor(scrollX), (float)Math.Floor(scrollY)));
     }
 
     /// <summary>Shows a part of the floor, by the name of its visual, with a picture; an empty picture shows nothing.</summary>

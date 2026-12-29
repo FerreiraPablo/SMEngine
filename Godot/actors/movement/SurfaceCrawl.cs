@@ -124,22 +124,12 @@ public sealed class SurfaceCrawl
     }
 
     /// <summary>
-    /// How a crawler's moves are tried: only where each would end. Its leading edge alone is tried, so one that
-    /// stands a little way into the terrain it clings to works free of it, and it rests against what stops it and
-    /// never further back than it began. A move up or down meets sloped ground that holds things up by their middle
-    /// under its middle alone.
+    /// How its moves are tried; null for the way the game gives its enemies: their moves across
+    /// (<see cref="Core.GameDefinition.EnemyMovesAcross"/>) as it feels for a wall or goes along a floor or ceiling,
+    /// and their other moves (<see cref="Core.GameDefinition.EnemyMoves"/>) up and down and as it comes to rest on
+    /// sloped ground (<see cref="RestOnSlope"/>).
     /// </summary>
-    private static readonly MoveOptions Moves =
-        MoveOptions.AmongBlocks with { Tries = WayTried.WhereItEnds, Slopes = SlopeTreatment.ClimbUnderMiddle, RestsAgainstSlopes = true };
-
-    /// <summary>
-    /// How a crawler's moves across are tried, feeling for a wall or going along a floor or ceiling: as its other
-    /// moves, and sloped ground that holds things up by their middle is no part of them, neither stopping one nor
-    /// putting the crawler anywhere. Such ground holds it afterwards, where it then is (<see cref="RestOnSlope"/>).
-    /// So it crosses a slope on the picture of the floor or ceiling it is on, and turns only at a wall, a step or the
-    /// end of its surface.
-    /// </summary>
-    private static readonly MoveOptions Across = Moves with { Slopes = SlopeTreatment.IgnoreMiddleHeld };
+    public MoveOptions? Options { get; set; }
 
     /// <summary>
     /// Moves <paramref name="mover"/> for one update. With <paramref name="pursued"/> given, a crawler that is free to
@@ -164,12 +154,10 @@ public sealed class SurfaceCrawl
     /// <param name="pursued">The place whose height it turns toward; null for none.</param>
     private MoveReport StepOnWall(IMoves mover, PixelPosition? pursued)
     {
-        Mover room = mover.Room.Mover;
-        Collider body = mover.MovingBody;
         // It feels for the wall from where it will be, and keeps however far that pressed it.
         var ahead = new PixelOffset(Pixels.Zero, Pixels.FromWhole(Lookahead * _down));
         mover.Position += ahead;
-        bool found = room.MoveAcross(body, (Speed + Pixels.FromWhole(1)) * _across, Across).Blocked;
+        bool found = Moving.Across(mover, (Speed + Pixels.FromWhole(1)) * _across, Options).Blocked;
         mover.Position -= ahead;
         if (found)
         {
@@ -177,7 +165,7 @@ public sealed class SurfaceCrawl
 
             // Sloped ground holds it where it is, not where it felt from, before it moves along the wall.
             bool held = RestOnSlope(mover);
-            if (room.MoveDown(body, Speed * _down, Moves).Blocked)
+            if (Moving.Down(mover, Speed * _down, Options).Blocked)
             {
                 // An inside corner: what stopped it is its new surface, and it goes on along that away from the wall.
                 _across = Turned(_across);
@@ -208,16 +196,14 @@ public sealed class SurfaceCrawl
     /// <param name="pursued">The place it turns toward across; null for none.</param>
     private MoveReport StepOnFloorOrCeiling(IMoves mover, PixelPosition? pursued)
     {
-        Mover room = mover.Room.Mover;
-        Collider body = mover.MovingBody;
         var ahead = new PixelOffset(Pixels.FromWhole(Lookahead * _across), Pixels.Zero);
         mover.Position += ahead;
-        bool found = room.MoveDown(body, (Speed + Pixels.FromWhole(1)) * _down, Moves).Blocked;
+        bool found = Moving.Down(mover, (Speed + Pixels.FromWhole(1)) * _down, Options).Blocked;
         mover.Position -= ahead;
         if (found)
         {
             _misses = 0;
-            if (room.MoveAcross(body, Along(mover), Across).Blocked)
+            if (Moving.Across(mover, Along(mover), Options).Blocked)
             {
                 // An inside corner: it turns onto what stopped it from where the stop left it, and no slope holds it.
                 _down = Turned(_down);
@@ -250,12 +236,12 @@ public sealed class SurfaceCrawl
     /// moved it; lying exactly against such ground it is held and not moved.
     /// </summary>
     /// <param name="mover">What crawls, which is moved up or down.</param>
-    private static bool RestOnSlope(IMoves mover)
+    private bool RestOnSlope(IMoves mover)
     {
         Pixels before = mover.Position.Y;
 
         // A move across of no distance meets nothing, and ends as every move across that climbs such ground does.
-        mover.Room.Mover.MoveAcross(mover.MovingBody, Pixels.Zero, Moves);
+        mover.Room.Mover.MoveAcross(mover.MovingBody, Pixels.Zero, Options ?? mover.Room.Definition.EnemyMoves);
         return mover.Position.Y != before;
     }
 
@@ -284,8 +270,7 @@ public sealed class SurfaceCrawl
     /// <param name="mover">What fell.</param>
     private MoveReport StepFalling(IMoves mover)
     {
-        MoveOptions fall = Moves;
-        if (!mover.Room.Mover.MoveDown(mover.MovingBody, _fallSpeed, fall).Blocked)
+        if (!Moving.Down(mover, _fallSpeed, Options).Blocked)
         {
             if (_fallSpeed < FallSpeedLimit)
                 _fallSpeed += FallGravity;

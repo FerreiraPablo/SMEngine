@@ -8,8 +8,8 @@ namespace Engine.World.Objects;
 /// A steam vent: a hazard whose timeline puffs a jet of steam one way and rests. It is the one owner of
 /// whether it jets now and which way (<see cref="Jetting"/>, <see cref="Way"/>), which its steam in depth draws by
 /// (<see cref="Engine.World.Effects.SteamJet"/>) and a look that draws in its place is handed (<see cref="SeenSteamVent"/>, #5311). Whether it
-/// jets is read from the name of the picture its timeline shows now, here alone: a picture whose name says "jet" (bursting,
-/// lengthening, full) is its jet. The way it points is its scene's to say (<see cref="Points"/>), one for each way.
+/// jets is its timeline's to say: a step that is its jet (bursting, lengthening, full) has the cue "jet" after the cue of what
+/// it covers. The way it points is its scene's to say (<see cref="Points"/>), one for each way.
 /// </summary>
 /// <remarks>
 /// Its pictures are drawn jetting left, or up. The scene of one that jets right has its visual turned over left for right,
@@ -43,8 +43,25 @@ public partial class SteamVent : Hazard
         }
     }
 
+    /// <summary>Whether the step its timeline has come to is its jet, as the step's cues said.</summary>
+    private bool _onJet;
+
     /// <summary>Whether it jets now: its timeline shows its jet, bursting, lengthening or full.</summary>
-    public virtual bool Jetting => ShownName.Contains("_jet", StringComparison.Ordinal);
+    public virtual bool Jetting => _onJet && ShownName.Length > 0;
+
+    /// <summary>A step's cue of what it covers comes first, and "jet" after it on a step that is its jet.</summary>
+    /// <param name="cue">The cue reached.</param>
+    protected override void ActOn(string cue)
+    {
+        if (cue == "jet")
+        {
+            _onJet = true;
+            return;
+        }
+
+        _onJet = false;
+        base.ActOn(cue);
+    }
 
     /// <summary>The way its jet points, a step of one across or down; none while it shows no picture.</summary>
     public virtual Vector2? Way => ShownName.Length == 0 ? null : (Vector2)Points;

@@ -20,13 +20,13 @@ public sealed class CarrierChecks
 
         world.Step(1);
         Expect.True(world.Player.State is HeldState);
-        Expect.Equal(Carrier.Doing.Carrying, carrier.Does);
+        Expect.True(carrier.IsCarrying);
 
         world.Step(4);
         Expect.Equal(carrier.Position + PixelOffset.FromWhole(0, -20), world.Player.Position);
         Expect.True(carrier.Position.Y.Whole < 72 && carrier.Position.Y.Whole > 40);
 
-        for (int update = 0; update < 40 && carrier.Does == Carrier.Doing.Carrying; update++)
+        for (int update = 0; update < 40 && carrier.IsCarrying; update++)
             world.Step(1);
         Expect.Equal(PixelPosition.FromWhole(100, 40), carrier.Position);
         Expect.True(carrier.IsAtFarEnd);
@@ -45,7 +45,7 @@ public sealed class CarrierChecks
         Expect.False(world.Player.State is HeldState);
         world.Press(GameAction.Up);
         Expect.True(world.Player.State is HeldState);
-        Expect.Equal(Carrier.Doing.Carrying, carrier.Does);
+        Expect.True(carrier.IsCarrying);
     }
 
     [Check]
@@ -60,11 +60,11 @@ public sealed class CarrierChecks
         // It begins at its far end with the player on it; the carrier of another ride is left alone.
         Expect.False(world.Session.Service<CarriedRide>().IsUnderWay);
         Expect.Equal(PixelPosition.FromWhole(40, 40), carrier.Position);
-        Expect.Equal(Carrier.Doing.Carrying, carrier.Does);
-        Expect.Equal(Carrier.Doing.Waiting, other.Does);
+        Expect.True(carrier.IsCarrying);
+        Expect.False(other.IsCarrying);
         Expect.True(world.Player.State is HeldState);
 
-        for (int update = 0; update < 40 && carrier.Does == Carrier.Doing.Carrying; update++)
+        for (int update = 0; update < 40 && carrier.IsCarrying; update++)
             world.Step(1);
         Expect.Equal(PixelPosition.FromWhole(40, 72), carrier.Position);
         Expect.False(carrier.IsAtFarEnd);

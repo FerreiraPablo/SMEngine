@@ -22,7 +22,7 @@ public partial class TerrainGlow : Node2D
     {
         if (GetParent()?.GetParent() is not Room room)
             return;
-        Visible = room.Session.Light.Shows(Look.Lighting);
-        SelfModulate = room.Session.Light.Glowing;
+        Visible = room.Light.Shows(Look.Lighting);
+        SelfModulate = room.Light.Glowing;
     }
 }

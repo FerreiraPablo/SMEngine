@@ -57,8 +57,8 @@ public partial class TileLamps : Node2D
     {
         if (GetParent()?.GetParent() is not Room room)
             return;
-        bool shown = room.Session.Light.Shows(Look.Lighting);
-        float strength = Strength * room.Session.Light.Given;
+        bool shown = room.Light.Shows(Look.Lighting);
+        float strength = Strength * room.Light.Given;
         int size = Of.TileSize;
         Transform2D canvas = GetGlobalTransform();
         foreach (((int row, int column), LightPerPicture lamp) in _lamps)

@@ -26,8 +26,11 @@ namespace Engine.Actors;
 /// alone to write: made clear while a look draws in their place, or while the game shows the death another way, crumbling to
 /// dust (<see cref="CrumbleHides"/>).
 /// </remarks>
-public partial class Remains : Node2D, IRoomEntity, Core.ISoundSource, Engine.Looks.IDrawnByLook
+public partial class Remains : Node2D, IRoomEntity, IHoldsPlace, Core.ISoundSource, Engine.Looks.IDrawnByLook
 {
+    /// <summary>The remains of the destroyed hold one of the room's places for what the enemies launch and leave.</summary>
+    bool IHoldsPlace.HoldsPlace => true;
+
     /// <summary>The death they play, given as they are made (<see cref="Of"/>).</summary>
     private FrameTimeline? _timeline;
 
@@ -161,7 +164,7 @@ public partial class Remains : Node2D, IRoomEntity, Core.ISoundSource, Engine.Lo
         foreach (string cue in player.Step())
         {
             if (cue.StartsWith("sound:", StringComparison.Ordinal))
-                room.Session.Sounds.Request(cue["sound:".Length..], channel: "enemies", from: this);
+                room.Sounds.Request(cue["sound:".Length..], channel: "enemies", from: this);
             else if (cue == "drop")
                 LeaveDrop(room);
             else if (cue.StartsWith("scatter:", StringComparison.Ordinal))
@@ -197,7 +200,7 @@ public partial class Remains : Node2D, IRoomEntity, Core.ISoundSource, Engine.Lo
         Pickup? pickup = null;
         // The enemy they came from, where the room's looks were told its death, forgotten by them now (#5311).
         Engine.Looks.SeenEnemy? leftBy = room.Looks?.LeftBy(this);
-        if (drop is not null && room.Session.Definition.RemainsLeaveDrop(room, this))
+        if (drop is not null && room.Definition.RemainsLeaveDrop(room, this))
         {
             pickup = Pickups.Of(drop, Position);
             room.SpawnInPlaceOf(this, pickup);
@@ -229,7 +232,7 @@ public partial class Remains : Node2D, IRoomEntity, Core.ISoundSource, Engine.Lo
         int digits = int.Log2(reach) + 1;
         if (digits > 8)
             throw new InvalidOperationException($"The cue \"scatter:{asked}\" reaches further than one draw settles.");
-        RandomDraw draw = room.Session.Random.Draw();
+        RandomDraw draw = room.Random.Draw();
         PixelPosition at = Position + PixelOffset.FromWhole(draw.Part(0, digits) - reach, draw.Part(8, digits) - reach);
         room.Spawn(Effect.Of(FrameTimeline.Read(room.Content, asked[..split]), at));
     }

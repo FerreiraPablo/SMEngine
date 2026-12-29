@@ -81,7 +81,7 @@ public sealed class Hold
     public void Keep(PixelPosition at)
     {
         if (Held is { } player)
-            player.Position = at;
+            player.BeMovedTo(at);
     }
 
     /// <summary>

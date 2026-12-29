@@ -123,7 +123,7 @@ public sealed class ImmediateSoundFlow : ISoundFlow
             return;
         string music = room.Version?.Music ?? "";
         if (music.Length == 0 && _rules is { AreaMusic.Count: > 0 } rules
-            && room.Session.Layout.Places.TryGetValue(room.Scene, out RoomPlace place) && rules.AreaMusic.TryGetValue(place.Area, out string? ofArea))
+            && room.Layout.Places.TryGetValue(room.Scene, out RoomPlace place) && rules.AreaMusic.TryGetValue(place.Area, out string? ofArea))
             music = ofArea;
         AskMusic(music, 0);
     }

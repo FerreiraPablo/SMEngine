@@ -23,7 +23,7 @@ public partial class RoomWatch : RoomSequence
         if (!until.IsTrue(room))
             return false;
         foreach (string fact in Records)
-            room.Session.Progress.Record(fact);
+            room.Progress.Record(fact);
         return true;
     }
 }

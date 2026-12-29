@@ -66,7 +66,7 @@ internal sealed class SwimTrail
         _swum = y > water.Surface.ToNumber() + 2 ? _swum + moved : 0;
         if (_swum < Every)
             return;
-        float now = room.Session.PlaySeconds;
+        float now = room.PlaySeconds;
         _points[_next] = new Vector4((float)x, (float)y, now, (float)Math.Max(moved, 0.01));
         _next = (_next + 1) % Most;
         (_until, _changed, _swum) = (now + Lasts, true, 0);

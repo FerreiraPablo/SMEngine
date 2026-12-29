@@ -20,9 +20,9 @@ public sealed class PlayerPartsChecks
         try
         {
             room.World.Register(hook.AddCollider(ColliderRole.Solid, new PixelRect(-4, -4, 8, 8)));
-            var line = new LatchLine(reach: 100, speed: 8);
+            var line = new LatchLine(reach: 100, speed: Pixels.FromWhole(8));
             PixelPosition origin = PixelPosition.FromWhole(60, 40);
-            line.Fire(0, -1);
+            line.Fire(Heading.Of(Compass.Up));
             Expect.False(line.Extend(room.World, room.Terrain, origin));
             Expect.False(line.Extend(room.World, room.Terrain, origin));
             Expect.False(line.Extend(room.World, room.Terrain, origin));
@@ -46,9 +46,9 @@ public sealed class PlayerPartsChecks
     public void ALineIsGivenUpInGroundAndAtItsFullReach()
     {
         using var room = new StandInRoom(OpenRoom);
-        var line = new LatchLine(reach: 100, speed: 8);
+        var line = new LatchLine(reach: 100, speed: Pixels.FromWhole(8));
         PixelPosition origin = PixelPosition.FromWhole(60, 20);
-        line.Fire(0, 1);
+        line.Fire(Heading.Of(Compass.Down));
         for (int update = 0; update < 3; update++)
         {
             line.Extend(room.World, room.Terrain, origin);
@@ -58,8 +58,8 @@ public sealed class PlayerPartsChecks
         line.Extend(room.World, room.Terrain, origin);
         Expect.False(line.IsOut);
 
-        var shortLine = new LatchLine(reach: 20, speed: 8);
-        shortLine.Fire(1, 0);
+        var shortLine = new LatchLine(reach: 20, speed: Pixels.FromWhole(8));
+        shortLine.Fire(Heading.Right);
         shortLine.Extend(room.World, room.Terrain, origin);
         shortLine.Extend(room.World, room.Terrain, origin);
         Expect.True(shortLine.IsOut);
@@ -74,44 +74,48 @@ public sealed class PlayerPartsChecks
         PixelPosition anchor = PixelPosition.FromWhole(100, 0), end = PixelPosition.FromWhole(150, 50);
         LineSwing swing = LineSwing.Between(anchor, end);
         Expect.Equal(end, swing.EndFrom(anchor));
-        Expect.True(swing.Angle > 0);
+        Heading down = Heading.Of(Compass.Down);
+        Expect.True(swing.Way.StepsTo(down) > 0);
 
+        Pixels gravity = Pixels.FromNumber(0.1);
         int updates = 0;
-        while (swing.Angle > 0 && updates < 1000)
+        while (swing.Way.StepsTo(down) > 0 && updates < 1000)
         {
-            swing.Step(gravity: 0.1);
+            swing.Step(gravity);
             updates++;
         }
 
-        Expect.True(swing.Angle <= 0);
-        Expect.True(swing.Turning < 0);
+        Expect.True(swing.Way.StepsTo(down) <= 0);
+        Expect.True(swing.Turning > 0);
         Expect.True(swing.EndFrom(anchor).X.Whole <= 100);
 
-        var held = new LineSwing(50, 0.5);
-        held.Step(gravity: 0.1, push: 0.1 * Math.Sin(0.5));
-        Expect.Equal(0.5, held.Angle);
+        Heading aside = Heading.FromTurn(60, 360);
+        var held = new LineSwing(Pixels.FromWhole(50), aside);
+        held.Step(gravity, push: aside.Velocity(gravity).X);
+        Expect.Equal(aside, held.Way);
+        Expect.Equal(0L, held.Turning);
     }
 
     /// <summary>A swing's line is reeled in and paid out by a speed, no further than its limits, and the swing turns on as it did.</summary>
     [Check]
     public void ASwingsLineIsReeledInAndPaidOutWithinItsLimits()
     {
-        var swing = new LineSwing(50, 0.5) { Turning = 0.01 };
-        Expect.Equal(-2.0, swing.Reel(-2, shortest: 47, longest: 60));
-        Expect.Equal(48.0, swing.Length);
-        Expect.Equal(-1.0, swing.Reel(-2, shortest: 47, longest: 60));
-        Expect.Equal(0.0, swing.Reel(-2, shortest: 47, longest: 60));
-        Expect.Equal(47.0, swing.Length);
-        Expect.Equal(0.01, swing.Turning);
+        var swing = new LineSwing(Pixels.FromWhole(50), Heading.Down) { Turning = 7 };
+        Expect.Equal(Pixels.FromWhole(-2), swing.Reel(Pixels.FromWhole(-2), shortest: Pixels.FromWhole(47), longest: Pixels.FromWhole(60)));
+        Expect.Equal(Pixels.FromWhole(48), swing.Length);
+        Expect.Equal(Pixels.FromWhole(-1), swing.Reel(Pixels.FromWhole(-2), shortest: Pixels.FromWhole(47), longest: Pixels.FromWhole(60)));
+        Expect.Equal(Pixels.Zero, swing.Reel(Pixels.FromWhole(-2), shortest: Pixels.FromWhole(47), longest: Pixels.FromWhole(60)));
+        Expect.Equal(Pixels.FromWhole(47), swing.Length);
+        Expect.Equal(7L, swing.Turning);
 
-        Expect.Equal(10.0, swing.Reel(10, shortest: 47, longest: 60));
-        Expect.Equal(3.0, swing.Reel(10, shortest: 47, longest: 60));
-        Expect.Equal(60.0, swing.Length);
+        Expect.Equal(Pixels.FromWhole(10), swing.Reel(Pixels.FromWhole(10), shortest: Pixels.FromWhole(47), longest: Pixels.FromWhole(60)));
+        Expect.Equal(Pixels.FromWhole(3), swing.Reel(Pixels.FromWhole(10), shortest: Pixels.FromWhole(47), longest: Pixels.FromWhole(60)));
+        Expect.Equal(Pixels.FromWhole(60), swing.Length);
 
         // One longer than its limit is not jumped back to it, and is reeled in from where it is.
-        Expect.Equal(0.0, swing.Reel(1, shortest: 10, longest: 40));
-        Expect.Equal(-5.0, swing.Reel(-5, shortest: 10, longest: 40));
-        Expect.Equal(55.0, swing.Length);
+        Expect.Equal(Pixels.Zero, swing.Reel(Pixels.FromWhole(1), shortest: Pixels.FromWhole(10), longest: Pixels.FromWhole(40)));
+        Expect.Equal(Pixels.FromWhole(-5), swing.Reel(Pixels.FromWhole(-5), shortest: Pixels.FromWhole(10), longest: Pixels.FromWhole(40)));
+        Expect.Equal(Pixels.FromWhole(55), swing.Length);
     }
 
     /// <summary>A line strung between two places is ridden from one toward the other at a speed, and back, and no further than its ends.</summary>
@@ -150,10 +154,10 @@ public sealed class PlayerPartsChecks
         try
         {
             room.World.Register(hook.AddCollider(ColliderRole.Solid, new PixelRect(-4, -4, 8, 8)));
-            var line = new LatchLine(reach: 100, speed: 8);
+            var line = new LatchLine(reach: 100, speed: Pixels.FromWhole(8));
             PixelPosition origin = PixelPosition.FromWhole(60, 40);
             Expect.False(line.Pull(origin, 2));
-            line.Fire(0, -1);
+            line.Fire(Heading.Of(Compass.Up));
             while (line.IsOut && !line.IsLatched)
                 line.Extend(room.World, room.Terrain, origin);
             Expect.True(line.IsLatched);
@@ -172,7 +176,7 @@ public sealed class PlayerPartsChecks
     [Check]
     public void AConeOfSightSeesWhatLiesWithinIt()
     {
-        var cone = new SightCone(widest: 0.3, opensBy: 0.1, highest: -1, lowest: 1);
+        var cone = new SightCone(widest: 3129, opensBy: 1043, highest: -10430, lowest: 10430);
         PixelPosition eye = PixelPosition.FromWhole(100, 100);
         Expect.False(cone.Sees(eye, Facing.Right, PixelPosition.FromWhole(150, 100)));
 
@@ -184,11 +188,11 @@ public sealed class PlayerPartsChecks
 
         for (int update = 0; update < 10; update++)
             cone.Open();
-        Expect.Equal(0.3, cone.HalfWidth);
+        Expect.Equal(3129, cone.HalfWidth);
         Expect.True(cone.Sees(eye, Facing.Right, PixelPosition.FromWhole(150, 110)));
 
-        cone.Turn(5);
-        Expect.Equal(1.0, cone.Way);
+        cone.Turn(50000);
+        Expect.Equal(10430, cone.Way);
         Expect.False(cone.Sees(eye, Facing.Right, PixelPosition.FromWhole(150, 100)));
         Expect.True(cone.Sees(eye, Facing.Right, PixelPosition.FromWhole(130, 150)));
         PixelRect bounds = cone.BoundsWithin(eye, Facing.Right, 100);
@@ -196,6 +200,6 @@ public sealed class PlayerPartsChecks
 
         cone.Shut();
         Expect.False(cone.IsOpen);
-        Expect.Equal(0.0, cone.Way);
+        Expect.Equal(0, cone.Way);
     }
 }

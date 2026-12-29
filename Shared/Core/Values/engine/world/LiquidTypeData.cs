@@ -42,4 +42,7 @@ public sealed partial class LiquidTypeData
 
     /// <summary>The sound of a splash out of it.</summary>
     public string? SplashOutSound { get; set; }
+
+    /// <summary>Which look of a hot liquid it has where it is drawn boiling; not given for a liquid that does not boil.</summary>
+    public Engine.Shared.Boiling? Boils { get; set; }
 }

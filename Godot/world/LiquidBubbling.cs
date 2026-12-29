@@ -61,8 +61,8 @@ public partial class LiquidBubbling : RoomSequence, IOpeningStep
         if (_left > 0)
             return;
         _left = Interval;
-        int choice = room.Session.Random.Last.Part(ChoiceAt, ChoiceDigits);
-        room.Session.Sounds.Request(Sounds[choice % Sounds.Count], channel: "room");
+        int choice = room.Random.Last.Part(ChoiceAt, ChoiceDigits);
+        room.Sounds.Request(Sounds[choice % Sounds.Count], channel: "room");
     }
 
     /// <summary>Its work is all in the opening of each update; it never finishes.</summary>

@@ -13,6 +13,12 @@ namespace Engine.World;
 public partial class Backdrop : Node2D, IPlaced, Ui.IRecoloured
 {
     /// <summary>
+    /// Whether it is a picture behind the room, which what sees through the room hides while it looks
+    /// (<see cref="Room.ShowBackdrops"/>). It is, unless its kind is a picture of the room's own rock.
+    /// </summary>
+    public virtual bool LiesBehindRoom => true;
+
+    /// <summary>
     /// The light mask of what lies far behind the room (the experiment of #3999): no light in the room reaches it,
     /// a shot's or the visor's glow lighting the rock about it and not the sky beyond.
     /// </summary>
@@ -88,7 +94,7 @@ public partial class Backdrop : Node2D, IPlaced, Ui.IRecoloured
         {
             if (node is Room room)
             {
-                SelfModulate = room.Session.Light.Shining;
+                SelfModulate = room.Light.Shining;
                 return;
             }
         }

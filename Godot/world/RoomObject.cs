@@ -121,10 +121,10 @@ public abstract partial class RoomObject : Node2D, IRoomEntity, IPlaced, IReadsD
     public virtual Room Room => _room ?? throw new InvalidOperationException($"The room object \"{Name}\" is not in a room.");
 
     /// <summary>What the settings it reads are read from (<see cref="ConfigurationAttribute"/>): the configuration of the game it is in.</summary>
-    protected virtual IConfiguration Configuration => Room.Session.Configuration;
+    protected virtual IConfiguration Configuration => Room.Configuration;
 
     /// <summary>Whether progress remembers this thing's fact.</summary>
-    protected virtual bool IsRemembered => RememberedAs.Length > 0 && Room.Session.Progress.Has(RememberedAs);
+    protected virtual bool IsRemembered => RememberedAs.Length > 0 && Room.Progress.Has(RememberedAs);
 
     /// <summary>Reads its values from its data file, as <paramref name="content"/> gives it.</summary>
     /// <param name="content">The files as its room reads them, with any mods laid over them.</param>
@@ -150,7 +150,7 @@ public abstract partial class RoomObject : Node2D, IRoomEntity, IPlaced, IReadsD
         {
             visual.Bind(room.Content);
             if (GlowsFaintly)
-                SurfaceEmission.AddFaintTo(visual, room.Session.Definition.CreatureGlow);
+                SurfaceEmission.AddFaintTo(visual, room.Definition.CreatureGlow);
         }
 
         OnEnterRoom();
@@ -233,14 +233,14 @@ public abstract partial class RoomObject : Node2D, IRoomEntity, IPlaced, IReadsD
     {
         ArgumentNullException.ThrowIfNull(sound);
         if (sound.Length > 0)
-            Room.Session.Sounds.Request(sound, channel: channel, from: this);
+            Room.Sounds.Request(sound, channel: channel, from: this);
     }
 
     /// <summary>Records this thing's fact in progress, if it is remembered.</summary>
     protected virtual void Remember()
     {
         if (RememberedAs.Length > 0)
-            Room.Session.Progress.Record(RememberedAs);
+            Room.Progress.Record(RememberedAs);
     }
 
     /// <summary>What plays the look it shows on its visuals (<see cref="ShowLook"/>); null while it plays none.</summary>

@@ -42,6 +42,9 @@ public sealed partial class TouchLayout
     /// <summary>The game, whose settings hold the player's changes and whose text gives the words on the controls.</summary>
     private readonly GameSession _session;
 
+    /// <summary>The control schemes there are, whose touch scheme is laid out.</summary>
+    private readonly InstalledSchemes _schemes;
+
     /// <summary>The display's size in pixels as they were laid out, which every control is kept whole on.</summary>
     private readonly Vector2I _display;
 
@@ -59,13 +62,15 @@ public sealed partial class TouchLayout
 
     /// <summary>Lays out the controls of the touch scheme <paramref name="session"/>'s player has chosen, on a display whose top <paramref name="strip"/> pixels are the HUD's.</summary>
     /// <param name="session">The game, whose settings name the scheme and hold the player's changes of its controls.</param>
+    /// <param name="schemes">The control schemes there are, which say the touch scheme chosen.</param>
     /// <param name="strip">How far down the display a control placed from a top corner is counted from.</param>
     /// <param name="look">The lettering the controls' words are in.</param>
-    public TouchLayout(GameSession session, int strip, TouchLook look)
+    public TouchLayout(GameSession session, InstalledSchemes schemes, int strip, TouchLook look)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
+        _schemes = schemes ?? throw new ArgumentNullException(nameof(schemes));
         _look = look ?? throw new ArgumentNullException(nameof(look));
-        Scheme = session.Service<InstalledSchemes>().Touch(session);
+        Scheme = schemes.Touch(session);
         _display = session.Shown.Size;
         _language = session.Definition.Language(session.Configuration);
         _strip = strip;
@@ -87,7 +92,7 @@ public sealed partial class TouchLayout
 
     /// <summary>Whether the scheme, the display, the language and the player's changes are still those it was laid out by.</summary>
     public bool IsCurrent =>
-        Scheme == _session.Service<InstalledSchemes>().Touch(_session) && _display == _session.Shown.Size && _language == _session.Definition.Language(_session.Configuration)
+        Scheme == _schemes.Touch(_session) && _display == _session.Shown.Size && _language == _session.Definition.Language(_session.Configuration)
         && _laid.TrueForAll(laid => laid.Read == PlaceOf(laid));
 
     /// <summary>Moves <paramref name="control"/> so that its middle is at <paramref name="middle"/>, or as near as leaves it whole on the display.</summary>

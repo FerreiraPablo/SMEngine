@@ -153,12 +153,3 @@ public sealed class GitHub(string project, string userAgent, SceneTree frames)
             throw new GitHubException($"The game could not {doing}: {error}.");
     }
 }
-
-/// <summary>GitHub was asked for something and did not give it.</summary>
-public class GitHubException(string message) : IOException(message);
-
-/// <summary>GitHub answered that nothing is at an address: a repository that moved without a redirect, or is gone.</summary>
-public sealed class GitHubNotFoundException(string message) : GitHubException(message);
-
-/// <summary>GitHub could not be reached, or gave no answer: as where the device has no connection.</summary>
-public sealed class GitHubUnreachableException(string message) : GitHubException(message);

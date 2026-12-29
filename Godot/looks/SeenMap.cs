@@ -49,7 +49,7 @@ public sealed partial class SeenMap(Room room, Func<Area> map) : IViewOf
         get
         {
             Area area = map();
-            Core.Progress progress = room.Session.Progress;
+            Core.Progress progress = room.Progress;
             var cells = new MapCell[area.Cells.Count];
             for (int at = 0; at < cells.Length; at++)
             {

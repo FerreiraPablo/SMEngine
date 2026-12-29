@@ -24,9 +24,9 @@ public static class ItemStrike
     {
         ArgumentNullException.ThrowIfNull(room);
         ArgumentNullException.ThrowIfNull(hit);
-        foreach (Item item in room.Objects.OfType<Item>())
+        foreach (IStruckWithBlocks struck in room.Objects.OfType<IStruckWithBlocks>())
         {
-            if (item.LiesUntaken && item.Area.Overlaps(square) && !item.IsCovered && hit.CarriesAny(item.Type.StruckBy))
+            if (struck.IsStruckBy(hit, square))
                 room.ObjectPlaces.TakeForOneTurn();
         }
     }

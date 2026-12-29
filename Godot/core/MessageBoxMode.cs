@@ -28,31 +28,6 @@ namespace Engine.Core;
 /// </remarks>
 public partial class MessageBoxMode : GameMode
 {
-    /// <summary>What a message shown through a window is doing.</summary>
-    private enum Phase
-    {
-        /// <summary>Nothing shows yet, for the updates before its window begins to open.</summary>
-        BeforeOpening,
-
-        /// <summary>Its window is opening, a step an update.</summary>
-        Opening,
-
-        /// <summary>It stands fully open and cannot be dismissed yet.</summary>
-        Held,
-
-        /// <summary>It stands fully open for the player to dismiss or answer.</summary>
-        Waiting,
-
-        /// <summary>Its window is closing, a step an update.</summary>
-        Closing,
-
-        /// <summary>A question answered yes has closed, and the message that follows it has yet to begin.</summary>
-        BeforeFollowing,
-
-        /// <summary>Its window has closed, and the mode beneath has yet to come back.</summary>
-        AfterClosing,
-    }
-
     /// <summary>The mode it is laid over and hands back to.</summary>
     private GameMode _returnsTo;
 
@@ -130,35 +105,23 @@ public partial class MessageBoxMode : GameMode
     /// <summary>Whether this message cut off the sounds playing as it opened.</summary>
     public bool CutSoundsOff { get; private set; }
 
-    /// <summary>What it is doing now.</summary>
-    private Phase _phase;
+    /// <summary>What it is doing now; none until it takes control.</summary>
+    private Engine.Actors.Components.StateMachine<MessageBoxMode>? _phase;
 
-    /// <summary>The updates left of the wait it is in: a pause of nothing, its hold, before a question's next look, or before what follows a yes.</summary>
-    private int _wait;
+    /// <summary>What the player wants on the update being played.</summary>
+    private GameInput _input = GameInput.None;
+
+    /// <summary>The mode in control after the update being played: this one, until its last update says another.</summary>
+    private GameMode? _handsTo;
 
     /// <summary>How far open the window shows now, from its middle, in pixels; 0 for shut.</summary>
     private int _radius;
-
-    /// <summary>How far open it shows on the next update of its opening or closing.</summary>
-    private int _nextRadius;
-
-    /// <summary>Whether the choice showing has just moved, whose sound the next update asks for.</summary>
-    private bool _choiceMoved;
 
     /// <summary>The answer a question was given, true for yes; no until one is.</summary>
     private bool _answer;
 
     /// <summary>The actions a question looks at that were held at its last look, against which a press is new.</summary>
     private HashSet<GameAction> _heldAtLastLook = [];
-
-    /// <summary>Whether the buttons have first been looked at, from which on the pointer answers too (#4627).</summary>
-    private bool _looked;
-
-    /// <summary>The pause running while nothing shows, an entry for each of its updates, and how many of them have been played.</summary>
-    private IReadOnlyList<MessagePauseUpdate> _pause = [];
-
-    /// <summary>How many of the pause's updates have been played.</summary>
-    private int _pauseAt;
 
     /// <summary>What <see cref="SoundWorkAtClose"/> says of the update just played.</summary>
     private ClosingSoundWork _closing = ClosingSoundWork.Usual;
@@ -196,7 +159,7 @@ public partial class MessageBoxMode : GameMode
             throw new InvalidOperationException("The game's definition names no file that says how its messages are shown.");
         _style = MessageBoxStyle.Read(Session.Content, file);
         _heldAtLastLook = HeldOf(HeldBefore, _style);
-        BeginOpening(_style.BeforeOpening);
+        _phase = new Engine.Actors.Components.StateMachine<MessageBoxMode>(this, OpeningFromShut(_style.BeforeOpening));
 
         // What play asked to hear on the update that asked for the message was asked for first. A style may leave the
         // sounds playing under a message and have only its fanfare stop them.
@@ -236,8 +199,12 @@ public partial class MessageBoxMode : GameMode
     /// <inheritdoc/>
     public override GameMode Step(GameInput input)
     {
-        _returnsTo.StepCovered();
-        return StepWindow(input, _style ?? throw NotShown());
+        (_returnsTo as IStepsCovered)?.StepCovered();
+        _closing = new ClosingSoundWork(MusicTurn: true, SoundTurns: 1);
+        (_box?.Shown as Ui.IStepsWhileShown)?.Step();
+        (_input, _handsTo) = (input, this);
+        (_phase ?? throw NotShown()).Step();
+        return _handsTo;
     }
 
     /// <summary>
@@ -262,143 +229,240 @@ public partial class MessageBoxMode : GameMode
         (_shown, _asks, _hold) = (after.Message, false, after.HoldUpdates);
     }
 
-    /// <summary>One update of a message shown through a window.</summary>
-    /// <param name="input">What the player wants on this update.</param>
-    /// <param name="style">How the game's messages are shown.</param>
-    /// <returns>The mode in control next: this one until its last update.</returns>
-    private GameMode StepWindow(GameInput input, MessageBoxStyle style)
+    /// <summary>A pause of nothing: what each of its updates does of the sounds' work and of what lies beneath.</summary>
+    /// <param name="updates">An entry for each of its updates; none for a pause that gives the music a turn and the sounds one on each.</param>
+    private sealed class PauseRun(IReadOnlyList<MessagePauseUpdate> updates)
     {
-        _closing = new ClosingSoundWork(MusicTurn: true, SoundTurns: 1);
-        _box?.Shown?.Step();
-        switch (_phase)
+        /// <summary>How many of its updates have been played.</summary>
+        private int _at;
+
+        /// <summary>
+        /// One update of the pause does what its entry says of the sounds' work, and opens the update of what lies
+        /// beneath if it says so.
+        /// </summary>
+        /// <param name="owner">The message paused.</param>
+        public void Play(MessageBoxMode owner)
         {
-            case Phase.BeforeOpening:
-                PlayPauseUpdate();
-                if (--_wait == 0)
-                    _phase = Phase.Opening;
-                return this;
-
-            case Phase.Opening:
-                _radius = _nextRadius;
-                ShowMessage();
-                if (_radius < style.FullRadius)
-                    _nextRadius += style.RadiusStep;
-                else if (_hold > 0)
-                    (_phase, _wait) = (Phase.Held, _hold);
-                else
-                    (_phase, _wait) = (Phase.Waiting, style.FirstReadUpdates);
-                return this;
-
-            case Phase.Held:
-                if (--_wait == 0)
-                    (_phase, _wait) = (Phase.Waiting, style.FirstReadUpdates);
-                return this;
-
-            case Phase.Waiting:
-                if (!_asks)
-                    return input.AnyHeld || input.Pointer.Pressed || input.Pointer.Back ? BeginClosing(style) : this;
-                if (_choiceMoved)
-                {
-                    // The update that shows the moved choice asks for its sound and gives neither music nor sounds a turn.
-                    _choiceMoved = false;
-                    if (style.MoveSound.Length > 0)
-                        Session.Sounds.Request(style.MoveSound, channel: "menu");
-                    _closing = ClosingSoundWork.None;
-                    return this;
-                }
-
-                // Once the buttons have been looked at, the pointer marks the answer it moves onto, a press on one
-                // gives it, and asking to go back answers no, on any update (#4627).
-                if (_looked && AskedOfPointer(input.Pointer, style) is { } given)
-                    return given;
-
-                if (_wait > 0)
-                {
-                    _wait--;
-                    return this;
-                }
-
-                _wait = style.UpdatesBetweenReads;
-                _looked = true;
-                HashSet<GameAction> held = HeldOf(input, style);
-                var pressed = new HashSet<GameAction>(held.Where(action => !_heldAtLastLook.Contains(action)));
-                _heldAtLastLook = held;
-                if (pressed.Contains(GameAction.Confirm))
-                {
-                    _answer = _yes;
-                    return BeginClosing(style);
-                }
-
-                if (pressed.Contains(GameAction.Cancel))
-                {
-                    _answer = false;
-                    return BeginClosing(style);
-                }
-
-                if (style.MoveActions.Any(pressed.Contains))
-                {
-                    _yes = !_yes;
-                    _choiceMoved = true;
-                    ShowMessage();
-                }
-
-                return this;
-
-            case Phase.Closing:
-                return StepClosing(style);
-
-            case Phase.BeforeFollowing:
-                if (--_wait == 0)
-                    BeginOpening(AfterYes?.BeforeOpeningUpdates ?? throw new InvalidOperationException("Nothing follows this question."));
-                return this;
-
-            case Phase.AfterClosing:
-                PlayPauseUpdate();
-                return --_wait > 0 ? this : Finish(input);
-
-            default:
-                throw new InvalidOperationException($"A message is doing {_phase}, which is nothing it can do.");
+            if (_at >= updates.Count)
+                return;
+            MessagePauseUpdate update = updates[_at++];
+            owner._closing = new ClosingSoundWork(update.MusicTurn, update.SoundTurns);
+            if (update.OpensRoom)
+                (owner._returnsTo as IStepsBeneath)?.StepBeneath();
         }
     }
 
-    /// <summary>
-    /// What the pointer asks of the question this update: an answer it moved onto marked, as the buttons move the
-    /// choice; an answer it pressed given; going back answered no. Says the mode in control after it, or none where it
-    /// asked nothing.
-    /// </summary>
-    /// <param name="pointer">The pointer on this update.</param>
-    /// <param name="style">How the game's messages are shown.</param>
-    private GameMode? AskedOfPointer(Pointer pointer, MessageBoxStyle style)
+    /// <summary>Nothing shows yet, for the updates before its window begins to open.</summary>
+    /// <param name="updates">How many updates show nothing.</param>
+    /// <param name="pause">What each of them does.</param>
+    private sealed class BeforeOpening(int updates, IReadOnlyList<MessagePauseUpdate> pause) : Engine.Actors.Components.State<MessageBoxMode>
     {
-        if (pointer.Back)
+        private readonly PauseRun _pause = new(pause);
+        private int _wait = updates;
+
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<MessageBoxMode> Step(MessageBoxMode owner)
         {
-            _answer = false;
-            return BeginClosing(style);
+            _pause.Play(owner);
+            return --_wait == 0 ? new Opening() : this;
+        }
+    }
+
+    /// <summary>Its window is opening, a step an update.</summary>
+    private sealed class Opening : Engine.Actors.Components.State<MessageBoxMode>
+    {
+        /// <summary>How far open it shows on the next update of its opening.</summary>
+        private int _nextRadius;
+
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<MessageBoxMode> Step(MessageBoxMode owner)
+        {
+            MessageBoxStyle style = owner._style ?? throw NotShown();
+            owner._radius = _nextRadius;
+            owner.ShowMessage();
+            if (owner._radius < style.FullRadius)
+            {
+                _nextRadius += style.RadiusStep;
+                return this;
+            }
+
+            return owner._hold > 0 ? new Held(owner._hold, style.FirstReadUpdates) : new Waiting(style.FirstReadUpdates);
+        }
+    }
+
+    /// <summary>It stands fully open and cannot be dismissed yet.</summary>
+    /// <param name="updates">How many updates it is held.</param>
+    /// <param name="thenWaits">How many updates pass before a question first looks at the buttons.</param>
+    private sealed class Held(int updates, int thenWaits) : Engine.Actors.Components.State<MessageBoxMode>
+    {
+        private int _wait = updates;
+
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<MessageBoxMode> Step(MessageBoxMode owner) => --_wait == 0 ? new Waiting(thenWaits) : this;
+    }
+
+    /// <summary>It stands fully open for the player to dismiss or answer.</summary>
+    /// <param name="updates">How many updates pass before a question first looks at the buttons.</param>
+    private sealed class Waiting(int updates) : Engine.Actors.Components.State<MessageBoxMode>
+    {
+        /// <summary>The updates left before a question's next look.</summary>
+        private int _wait = updates;
+
+        /// <summary>Whether the choice showing has just moved, whose sound the next update asks for.</summary>
+        private bool _choiceMoved;
+
+        /// <summary>Whether the buttons have first been looked at, from which on the pointer answers too (#4627).</summary>
+        private bool _looked;
+
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<MessageBoxMode> Step(MessageBoxMode owner)
+        {
+            MessageBoxStyle style = owner._style ?? throw NotShown();
+            GameInput input = owner._input;
+            if (!owner._asks)
+                return input.AnyHeld || input.Pointer.Pressed || input.Pointer.Back ? owner.BeginClosing(style) : this;
+            if (_choiceMoved)
+            {
+                // The update that shows the moved choice asks for its sound and gives neither music nor sounds a turn.
+                _choiceMoved = false;
+                if (style.MoveSound.Length > 0)
+                    owner.Session.Sounds.Request(style.MoveSound, channel: "menu");
+                owner._closing = ClosingSoundWork.None;
+                return this;
+            }
+
+            // Once the buttons have been looked at, the pointer marks the answer it moves onto, a press on one
+            // gives it, and asking to go back answers no, on any update (#4627).
+            if (_looked && AskedOfPointer(owner, input.Pointer, style) is { } given)
+                return given;
+            if (_wait > 0)
+            {
+                _wait--;
+                return this;
+            }
+
+            _wait = style.UpdatesBetweenReads;
+            _looked = true;
+            HashSet<GameAction> held = HeldOf(input, style);
+            var pressed = new HashSet<GameAction>(held.Where(action => !owner._heldAtLastLook.Contains(action)));
+            owner._heldAtLastLook = held;
+            if (pressed.Contains(GameAction.Confirm))
+            {
+                owner._answer = owner._yes;
+                return owner.BeginClosing(style);
+            }
+
+            if (pressed.Contains(GameAction.Cancel))
+            {
+                owner._answer = false;
+                return owner.BeginClosing(style);
+            }
+
+            if (style.MoveActions.Any(pressed.Contains))
+            {
+                owner._yes = !owner._yes;
+                _choiceMoved = true;
+                owner.ShowMessage();
+            }
+
+            return this;
         }
 
-        // A pointer at rest asks nothing.
-        if (!pointer.Moved && !pointer.Pressed)
-            return null;
-        ShownMessage shown = (_box ?? throw NotShown()).Shown ?? throw NotShown();
-        (int? pointed, bool taken) = pointer.Asks(shown.AnswerAt(pointer) is { } yes ? (yes ? 0 : 1) : null);
-        if (pointed is not { } answer)
-            return null;
-        if (taken)
+        /// <summary>
+        /// What the pointer asks of the question this update: an answer it moved onto marked, as the buttons move the
+        /// choice; an answer it pressed given; going back answered no. Says what the message does after it, or none
+        /// where it asked nothing.
+        /// </summary>
+        /// <param name="owner">The message.</param>
+        /// <param name="pointer">The pointer on this update.</param>
+        /// <param name="style">How the game's messages are shown.</param>
+        private Engine.Actors.Components.State<MessageBoxMode>? AskedOfPointer(MessageBoxMode owner, Pointer pointer, MessageBoxStyle style)
         {
-            _answer = _yes = answer == 0;
+            if (pointer.Back)
+            {
+                owner._answer = false;
+                return owner.BeginClosing(style);
+            }
 
-            // A tap flashes what it takes (#4838).
-            if (pointer.Tapped && shown.AnswerArea(_answer) is { } area)
-                TapFlash.Over(shown, area);
-            return BeginClosing(style);
+            // A pointer at rest asks nothing.
+            if (!pointer.Moved && !pointer.Pressed)
+                return null;
+            ShownMessage shown = (owner._box ?? throw NotShown()).Shown ?? throw NotShown();
+            (int? pointed, bool taken) = pointer.Asks(shown.AnswerAt(pointer) is { } yes ? (yes ? 0 : 1) : null);
+            if (pointed is not { } answer)
+                return null;
+            if (taken)
+            {
+                owner._answer = owner._yes = answer == 0;
+                // A tap flashes what it takes (#4838).
+                if (pointer.Tapped && shown.AnswerArea(owner._answer) is { } area)
+                    TapFlash.Over(shown, area);
+                return owner.BeginClosing(style);
+            }
+
+            if (answer == 0 == owner._yes)
+                return null;
+            owner._yes = answer == 0;
+            _choiceMoved = true;
+            owner.ShowMessage();
+            return this;
         }
+    }
 
-        if (answer == 0 == _yes)
-            return null;
-        _yes = answer == 0;
-        _choiceMoved = true;
-        ShowMessage();
-        return this;
+    /// <summary>Its window is closing, a step an update; once it has shown nothing, what follows begins.</summary>
+    /// <param name="from">How far open it shows on the first update of its closing.</param>
+    private sealed class Closing(int from) : Engine.Actors.Components.State<MessageBoxMode>
+    {
+        /// <summary>How far open it shows on the next update of its closing.</summary>
+        private int _nextRadius = from;
+
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<MessageBoxMode> Step(MessageBoxMode owner)
+        {
+            MessageBoxStyle style = owner._style ?? throw NotShown();
+            owner._radius = _nextRadius;
+            owner.ShowMessage();
+            _nextRadius -= style.RadiusStep;
+            if (_nextRadius >= 0)
+                return this;
+            if (owner._asks && owner._answer && owner.AfterYes is { } after)
+            {
+                owner.Follow(after);
+                return after.WaitUpdates > 0 ? new BeforeFollowing(after.WaitUpdates) : owner.OpeningFromShut(after.BeforeOpeningUpdates);
+            }
+
+            return new AfterClosing(style.AfterClosing);
+        }
+    }
+
+    /// <summary>A question answered yes has closed, and the message that follows it has yet to begin.</summary>
+    /// <param name="updates">How many updates pass first.</param>
+    private sealed class BeforeFollowing(int updates) : Engine.Actors.Components.State<MessageBoxMode>
+    {
+        private int _wait = updates;
+
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<MessageBoxMode> Step(MessageBoxMode owner) => --_wait == 0
+            ? owner.OpeningFromShut(owner.AfterYes?.BeforeOpeningUpdates ?? throw new InvalidOperationException("Nothing follows this question."))
+            : this;
+    }
+
+    /// <summary>Its window has closed, and the mode beneath has yet to come back.</summary>
+    /// <param name="pause">What each update before it comes back does.</param>
+    private sealed class AfterClosing(IReadOnlyList<MessagePauseUpdate> pause) : Engine.Actors.Components.State<MessageBoxMode>
+    {
+        private readonly PauseRun _pause = new(pause);
+        private int _wait = pause.Count;
+
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<MessageBoxMode> Step(MessageBoxMode owner)
+        {
+            _pause.Play(owner);
+            if (--_wait > 0)
+                return this;
+            owner._handsTo = owner.Finish(owner._input);
+            return this;
+        }
     }
 
     /// <summary>The actions a question looks at that <paramref name="input"/> holds.</summary>
@@ -407,74 +471,32 @@ public partial class MessageBoxMode : GameMode
     private static HashSet<GameAction> HeldOf(GameInput input, MessageBoxStyle style) =>
         [.. style.MoveActions.Append(GameAction.Confirm).Append(GameAction.Cancel).Where(input.IsHeld)];
 
-    /// <summary>Begins a message from a shut window, with a pause of nothing, an entry an update, before it begins to open.</summary>
+    /// <summary>What a message does from a shut window, with a pause of nothing, an entry an update, before it begins to open.</summary>
     /// <param name="pause">What each update of the pause does; none to begin opening at once.</param>
-    private void BeginOpening(IReadOnlyList<MessagePauseUpdate> pause)
+    private Engine.Actors.Components.State<MessageBoxMode> OpeningFromShut(IReadOnlyList<MessagePauseUpdate> pause)
     {
-        BeginOpening(pause.Count);
-        (_pause, _pauseAt) = (pause, 0);
+        _radius = 0;
+        return pause.Count > 0 ? new BeforeOpening(pause.Count, pause) : new Opening();
     }
 
     /// <summary>
-    /// Begins a message from a shut window, with so many updates of nothing before it begins to open, each giving
+    /// What a message does from a shut window, with so many updates of nothing before it begins to open, each giving
     /// the music a turn and the sounds one.
     /// </summary>
     /// <param name="updatesBefore">How many updates show nothing first; 0 to begin opening at once.</param>
-    private void BeginOpening(int updatesBefore)
+    private Engine.Actors.Components.State<MessageBoxMode> OpeningFromShut(int updatesBefore)
     {
-        (_radius, _nextRadius) = (0, 0);
-        (_phase, _wait) = updatesBefore > 0 ? (Phase.BeforeOpening, updatesBefore) : (Phase.Opening, 0);
-        (_pause, _pauseAt) = ([], 0);
-    }
-
-    /// <summary>
-    /// One update of a pause of nothing does what its entry says of the sounds' work, and opens the update of what
-    /// lies beneath if it says so. A pause with no entries gives the music a turn and the sounds one on each update.
-    /// </summary>
-    private void PlayPauseUpdate()
-    {
-        if (_pauseAt >= _pause.Count)
-            return;
-        MessagePauseUpdate update = _pause[_pauseAt++];
-        _closing = new ClosingSoundWork(update.MusicTurn, update.SoundTurns);
-        if (update.OpensRoom)
-            _returnsTo.StepBeneath();
+        _radius = 0;
+        return updatesBefore > 0 ? new BeforeOpening(updatesBefore, []) : new Opening();
     }
 
     /// <summary>Begins closing the window; its first closing update is this one.</summary>
     /// <param name="style">How the game's messages are shown.</param>
-    /// <returns>This mode, still in control.</returns>
-    private GameMode BeginClosing(MessageBoxStyle style)
+    /// <returns>What the message does after that update.</returns>
+    private Engine.Actors.Components.State<MessageBoxMode> BeginClosing(MessageBoxStyle style)
     {
         RestoreMusic();
-        _nextRadius = style.FullRadius;
-        _phase = Phase.Closing;
-        return StepClosing(style);
-    }
-
-    /// <summary>Shows the window one step further closed; once it has shown nothing, the wait after closing begins.</summary>
-    /// <param name="style">How the game's messages are shown.</param>
-    /// <returns>This mode, still in control.</returns>
-    private GameMode StepClosing(MessageBoxStyle style)
-    {
-        _radius = _nextRadius;
-        ShowMessage();
-        _nextRadius -= style.RadiusStep;
-        if (_nextRadius >= 0)
-            return this;
-        if (_asks && _answer && AfterYes is { } after)
-        {
-            Follow(after);
-            if (after.WaitUpdates > 0)
-                (_phase, _wait) = (Phase.BeforeFollowing, after.WaitUpdates);
-            else
-                BeginOpening(after.BeforeOpeningUpdates);
-            return this;
-        }
-
-        (_phase, _wait) = (Phase.AfterClosing, style.AfterClosing.Count);
-        (_pause, _pauseAt) = (style.AfterClosing, 0);
-        return this;
+        return new Closing(style.FullRadius).Step(this);
     }
 
     /// <summary>Says the message's fanfare has had its time: a flow that has not brought the music back by its own count does so.</summary>

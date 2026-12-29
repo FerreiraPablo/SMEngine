@@ -13,17 +13,20 @@ namespace Engine.Actors;
 /// (<see cref="Pull"/>). A line strung between two places is ridden by <see cref="LineRide"/>.
 /// </summary>
 /// <param name="reach">How far the line goes at most, in pixels.</param>
-/// <param name="speed">How much longer it gets each update, in pixels.</param>
-public sealed class LatchLine(int reach, double speed)
+/// <param name="speed">How much longer it gets each update.</param>
+public sealed class LatchLine(int reach, Pixels speed)
 {
-    /// <summary>The way it was fired, across and down, a length of one.</summary>
-    private double _across, _down;
+    /// <summary>Half a pixel, by which a place is taken to the nearest whole pixel.</summary>
+    private static readonly Pixels Half = Pixels.FromParts(0, Pixels.FractionsPerPixel / 2);
+
+    /// <summary>The way it was fired.</summary>
+    private Heading _way;
 
     /// <summary>Whether it is out: fired, and neither given up nor let go.</summary>
     public bool IsOut { get; private set; }
 
-    /// <summary>How long it is now, in pixels.</summary>
-    public double Length { get; private set; }
+    /// <summary>How long it is now.</summary>
+    public Pixels Length { get; private set; }
 
     /// <summary>What it has hold of; null while it holds nothing.</summary>
     public ILatchable? Held { get; private set; }
@@ -38,16 +41,11 @@ public sealed class LatchLine(int reach, double speed)
     public PixelPosition End => Held?.LatchPoint ?? Tip;
 
     /// <summary>Fires it a way, from no length. One already out is let go first.</summary>
-    /// <param name="across">How far across the way goes, more than nothing for right.</param>
-    /// <param name="down">How far down the way goes, less than nothing for up.</param>
-    /// <exception cref="ArgumentException">The way goes nowhere.</exception>
-    public void Fire(double across, double down)
+    /// <param name="way">The way it goes.</param>
+    public void Fire(Heading way)
     {
-        double size = Math.Sqrt(across * across + down * down);
-        if (size == 0)
-            throw new ArgumentException("A line is fired some way.");
         Release();
-        (_across, _down, Length, IsOut) = (across / size, down / size, 0, true);
+        (_way, Length, IsOut) = (way, Pixels.Zero, true);
     }
 
     /// <summary>
@@ -66,13 +64,14 @@ public sealed class LatchLine(int reach, double speed)
         if (!IsOut || IsLatched)
             return IsLatched;
         Length += speed;
-        if (Length >= reach)
+        if (Length >= Pixels.FromWhole(reach))
         {
             Release();
             return false;
         }
 
-        Tip = PixelPosition.FromWhole(origin.X.Whole + (int)Math.Round(_across * Length), origin.Y.Whole + (int)Math.Round(_down * Length));
+        PixelOffset reached = _way.OnCircle(Length);
+        Tip = PixelPosition.FromWhole(origin.X.Whole + (reached.X + Half).Whole, origin.Y.Whole + (reached.Y + Half).Whole);
         var around = PixelRect.Around(Tip.X.Whole, Tip.Y.Whole, 2, 2);
         ILatchable? found = collision.Overlapping(around, ColliderRole.Hurtbox, except: from)
             .Concat(collision.Overlapping(around, ColliderRole.Solid, except: from))

@@ -13,8 +13,11 @@ namespace Engine.Actors;
 /// </summary>
 [ModKind("pickup")]
 [ModOverridable]
-public partial class Pickup : Node2D, IRoomEntity, Core.ISoundSource, Engine.Looks.IDrawnByLook, IHasModCode
+public partial class Pickup : Node2D, IRoomEntity, IHoldsPlace, Core.ISoundSource, Engine.Looks.IDrawnByLook, IHasModCode
 {
+    /// <summary>A pickup holds one of the room's places for what the enemies launch and leave.</summary>
+    bool IHoldsPlace.HoldsPlace => true;
+
     /// <summary>What it gives and how it looks, set as it is made (<see cref="Of"/>).</summary>
     private PickupType? _type;
 
@@ -170,7 +173,7 @@ public partial class Pickup : Node2D, IRoomEntity, Core.ISoundSource, Engine.Loo
             room.Signal(Engine.Looks.LookSignals.DropTaken, Middle, LookFacts);
 
         if (Type.Sound.Length > 0)
-            room.Session.Sounds.Request(Type.Sound, channel: "pickups", from: this);
+            room.Sounds.Request(Type.Sound, channel: "pickups", from: this);
         room.HoldPlaceOf(this, Position);
     }
 

@@ -33,6 +33,10 @@ public sealed class StateMachine<TOwner>
     /// <summary>What the state the owner is in is called (<see cref="State{TOwner}.Name"/>).</summary>
     public string Name => Current.Name;
 
+    /// <summary>The machine as text: what the state the owner is in is called.</summary>
+    /// <returns>The state's name.</returns>
+    public override string ToString() => Name;
+
     /// <summary>The state the current one covers: kept as it was, neither left nor stepped, until it is uncovered.</summary>
     private State<TOwner>? _covered;
 

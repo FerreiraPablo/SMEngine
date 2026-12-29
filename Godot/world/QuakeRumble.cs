@@ -41,8 +41,8 @@ public sealed class QuakeRumble(IReadOnlyList<int> waits, int extraWait = 0, int
             return;
         }
 
-        room.Session.Sounds.Request(sound, channel: "room");
-        _wait = waits[_next] + (chanceDigits > 0 ? room.Session.Random.Last.Part(chanceAt, chanceDigits) : 0) + extraWait;
+        room.Sounds.Request(sound, channel: "room");
+        _wait = waits[_next] + (chanceDigits > 0 ? room.Random.Last.Part(chanceAt, chanceDigits) : 0) + extraWait;
         _next = (_next + 1) % waits.Count;
     }
 }

@@ -27,6 +27,7 @@ public abstract partial class GameMode : Node
         if (_session is not null)
             throw new InvalidOperationException($"{GetType().Name} has already taken control of a session.");
         _session = session;
+        session.Hand(this);
         Enter();
     }
 
@@ -70,23 +71,6 @@ public abstract partial class GameMode : Node
     /// </summary>
     /// <param name="input">The input of the update control comes back on.</param>
     public virtual GameMode TakeBack(GameInput input) => this;
-
-    /// <summary>
-    /// Plays what of this mode goes on beneath a mode laid over it, on an update that mode says so. Nothing, unless
-    /// the mode says otherwise.
-    /// </summary>
-    public virtual void StepBeneath()
-    {
-    }
-
-    /// <summary>
-    /// Called on every update a message laid over this mode plays, before the message's own part of it: what of this
-    /// mode goes on whatever covers it is played here, as a fade of the whole screen goes on. Nothing, unless the mode
-    /// says otherwise.
-    /// </summary>
-    public virtual void StepCovered()
-    {
-    }
 
     /// <summary>Called once as this mode takes control, before its first update.</summary>
     protected virtual void Enter()

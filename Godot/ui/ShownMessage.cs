@@ -20,11 +20,6 @@ public abstract partial class ShownMessage : Control
     /// <param name="fullRadius">How far open it is fully open.</param>
     public abstract void Open(int centreY, int radius, int fullRadius);
 
-    /// <summary>One update has passed while it shows.</summary>
-    public virtual void Step()
-    {
-    }
-
     /// <summary>Tells it how many updates, once open, it stays up before it can go: told as it is first shown, before it opens.</summary>
     public virtual void Holds(int updates)
     {

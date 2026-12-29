@@ -26,7 +26,7 @@ namespace Engine.Actors;
 /// </remarks>
 [ModKind("player")]
 [ModOverridable]
-public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCode, INamesModCode, IGivesLight
+public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwner, IHasModCode, INamesModCode, IGivesLight
 {
     /// <summary>The pixels the light the player carries reaches, about their place (<see cref="PlayerValues.Light"/>); null while they carry none, or have not the ability it needs.</summary>
     public virtual PixelRect? Lit =>
@@ -131,7 +131,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     /// <summary>The answer to <paramref name="decision"/> as things stand in the player's room (<see cref="DecisionAnswers"/>).</summary>
     /// <param name="decision">The question, one of <see cref="PlayerDecisions"/> or of the game's own.</param>
     /// <returns>The answer.</returns>
-    public virtual bool Decides(Decision decision) => Room.Session.Decisions.To(decision, Room);
+    public virtual bool Decides(Decision decision) => Room.Decisions.To(decision, Room);
 
     /// <summary>Whether the player may take the low form now.</summary>
     public virtual bool MayCrawl => Values.CanCrawl && HasWhatItNeeds(Values.CrawlNeeds);
@@ -262,8 +262,10 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
         {
             // An upward speed is a rise. A speed left as it was keeps what it was: a rise that gravity has brought to
             // rest, or past it, is still a rise until the state the player is in turns it into a fall.
-            IsRising = value.Y.IsNegative || (value.Y == _velocity.Y && IsRising);
-            IsAdrift = IsAdrift && value.Y == _velocity.Y;
+            if (value.Y.IsNegative)
+                Course = Course is Course.Falling or Course.RisingOutOfAFall ? Course.RisingOutOfAFall : Course.Rising;
+            else if (value.Y != _velocity.Y)
+                Course = Course is Course.Falling or Course.RisingOutOfAFall ? Course.Falling : Course.AtRest;
             _velocity = value;
         }
     }
@@ -275,7 +277,14 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     /// Whether the player is on the way up. Gravity slowing a rise to rest, or past it, does not end it: the state
     /// the player is in does, at the top (<see cref="TurnAtTop"/>), and so does anything that stops them.
     /// </summary>
-    public virtual bool IsRising { get; private set; }
+    public virtual bool IsRising => Course is Course.Rising or Course.RisingOutOfAFall;
+
+    /// <summary>The player's course up or down: at rest, rising, adrift or falling. It is one thing at a time, and is kept apart from the speed.</summary>
+    protected virtual Course Course { get; private set; }
+
+    /// <summary>Ends a fall, whatever else the player's course is: a rise goes on as a rise.</summary>
+    protected virtual void EndFall() =>
+        Course = Course switch { Course.Falling => Course.AtRest, Course.RisingOutOfAFall => Course.Rising, _ => Course };
 
     /// <summary>
     /// Whether the player is adrift: left in the air neither rising nor falling, by something that put them there
@@ -283,20 +292,20 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     /// and there is no top for a state to turn into a fall: they are adrift until they land, or until something gives
     /// them a rise, a fall or a speed up or down of its own.
     /// </summary>
-    public virtual bool IsAdrift { get; private set; }
+    public virtual bool IsAdrift => Course == Course.Adrift;
 
     /// <summary>
     /// Whether the player is on the way down, at rest too: from a fall from rest (<see cref="FallFromRest"/>) until
     /// they land, are pressed onto the ground, drift or rise. Being on the way down is kept apart from the speed: one
     /// falling from rest is pulled by sand as one who moves, and is not held at its surface as one who stands still.
     /// </summary>
-    public virtual bool IsFalling { get; private set; }
+    public virtual bool IsFalling => Course is Course.Falling or Course.RisingOutOfAFall;
 
     /// <summary>Leaves the player adrift, at rest up and down.</summary>
     public virtual void Drift()
     {
         _velocity = _velocity.WithY(Pixels.Zero);
-        (IsRising, IsAdrift, IsFalling) = (false, true, false);
+        Course = Course.Adrift;
     }
 
     /// <summary>Whether gravity has slowed the player's rise past rest, so that it is due to become a fall.</summary>
@@ -307,14 +316,14 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     public virtual void Rise(Pixels speed)
     {
         _velocity = _velocity.WithY(-speed);
-        (IsRising, IsAdrift, IsFalling) = (true, false, false);
+        Course = Course.Rising;
     }
 
     /// <summary>Turns the player's way up or down to down, the size of their speed kept: a rise becomes a fall as fast.</summary>
     public virtual void HeadDown()
     {
         _velocity = _velocity.WithY(_velocity.Y.Abs());
-        (IsRising, IsAdrift, IsFalling) = (false, false, true);
+        Course = Course.Falling;
     }
 
     /// <summary>
@@ -327,7 +336,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     public virtual void FallFromRest()
     {
         _velocity = _velocity.WithY(Pixels.Zero);
-        (IsRising, IsAdrift, IsFalling) = (false, false, true);
+        Course = Course.Falling;
     }
 
     /// <summary>
@@ -375,7 +384,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
         _cameDown = true;
         FallFromRest();
         if (keepsSpeedAcross)
-            IsFalling = false;
+            EndFall();
         else
             ComeToRestLanded();
         _landingArmsJump = true;
@@ -389,7 +398,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     /// </summary>
     public virtual void ComeToRestLanded()
     {
-        IsFalling = false;
+        EndFall();
         _restedByLanding = (Velocity.X, Steering);
         ComeToRest();
     }
@@ -499,7 +508,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     public virtual Room Room => _room ?? throw new InvalidOperationException("The player is not in a room.");
 
     /// <summary>What the settings a player reads are read from (<see cref="ConfigurationAttribute"/>): the configuration of the game they are in.</summary>
-    protected virtual IConfiguration Configuration => Room.Session.Configuration;
+    protected virtual IConfiguration Configuration => Room.Configuration;
 
     /// <summary>
     /// FLASHING (#5082): what is drawn on some updates and not on others, as the player after a hit, is drawn so. Off, it is
@@ -635,7 +644,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     /// say more of how its player's body is moved (<see cref="Core.GameDefinition.BodyMoves"/>).
     /// </summary>
     public virtual MoveOptions BodyMoves =>
-        Room.Session.Definition.BodyMoves(
+        Room.Definition.BodyMoves(
             Room.Session, MoveOptions.Plain with { Slopes = SlopeTreatment.ClimbUnderMiddle, ClimbPerPixel = Values.ClimbPerPixel });
 
     /// <summary>
@@ -1116,8 +1125,8 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
         _medium = null;
         if (!_valuesLoaded)
         {
-            _readings = room.Session.Definition.CreateSpeedReadings();
-            _bodyReadings = room.Session.Definition.CreateBodyReadings();
+            _readings = room.Definition.CreateSpeedReadings();
+            _bodyReadings = room.Definition.CreateBodyReadings();
             ReadDataFile(room.Content);
             if (Inventory.Capacity(Inventory.Energy) == 0)
             {
@@ -1607,7 +1616,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
             Room.Spawn(Effect.Of(FrameTimeline.Read(Room.Content, liquid.Type.SplashEffect), new PixelPosition(Position.X, liquid.Surface)));
         string sound = inLiquid ? liquid.Type.SplashSound : liquid.Type.SplashOutSound;
         if (sound.Length > 0)
-            Room.Session.Sounds.Request(sound, channel: "liquid");
+            Room.Sounds.Request(sound, channel: "liquid");
         if (Room.TellsLooks)
             Room.Signal(inLiquid ? Engine.Looks.LookSignals.PlayerEnteredLiquid : Engine.Looks.LookSignals.PlayerLeftLiquid, new PixelPosition(Position.X, liquid.Surface), new Engine.Looks.LiquidFacts(liquid.TypeFile));
         OnSplashed(liquid, inLiquid);
@@ -2193,7 +2202,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     {
         ArgumentNullException.ThrowIfNull(thrown);
         Thrown = thrown;
-        Rise(Pixels.FromNumber(Medium.KnockbackUpSpeed));
+        Rise(Medium.KnockbackUpSpeed);
         State.OnThrown(this);
         OnThrown();
     }
@@ -2505,7 +2514,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
         // settled once, as the update ends (SettleEmptyEnergy).
         Inventory.Lose(Inventory.Energy, DamageFrom(hit));
         _invincible = Countdown.Of(Values.InvincibleUpdates);
-        HurtAt = Room.Session.Clock.Updates;
+        HurtAt = Room.Clock.Updates;
         TakeConditionsOf(hit);
         OnHurt(hit, SideOf(hit));
         if (Room.AnswersMoments)
@@ -2632,7 +2641,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     /// <returns>How much energy.</returns>
     /// <remarks>Plainly the damage the hit says, as the game's difficulty scales it, divided by the player's armour (<see cref="ArmourDivisor"/>).</remarks>
     protected virtual int DamageFrom(Hit hit) =>
-        (Room.Session.Definition.DifficultyOf(Room.Session) is { } difficulty ? difficulty.Taken(hit.Damage) : hit.Damage) / ArmourDivisor;
+        (Room.Definition.DifficultyOf(Room.Session) is { } difficulty ? difficulty.Taken(hit.Damage) : hit.Damage) / ArmourDivisor;
 
     /// <summary>
     /// What the player's armour divides damage by: that of the first of their armours whose ability they have
@@ -2784,7 +2793,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
         if (feetKept)
         {
             int lift = HalfHeightOf(Form) - HalfHeightOf(form);
-            Room.Session.Camera.ShiftWherePlayerStoodDown(lift);
+            Room.Camera.ShiftWherePlayerStoodDown(lift);
             Position = new PixelPosition(Position.X, Position.Y + Pixels.FromWhole(lift));
         }
 
@@ -2844,7 +2853,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
         // update's movement is made, whether or not the input asked for the state it is made for: the view takes
         // them to have stood where the change leaves them, and follows nothing of this update's way down.
         if (fit.StoodThere)
-            Room.Session.Camera.TakePlayerToHaveStoodAtY(fit.Place.Y.Whole);
+            Room.Camera.TakePlayerToHaveStoodAtY(fit.Place.Y.Whole);
         Position = fit.Place;
         if (fit.Form is { } taken)
             ApplyForm(taken);
@@ -3232,7 +3241,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
         if (_gravityStopped)
             return;
         PlayerMedium medium = Medium;
-        Pixels down = IsRising || IsAdrift ? _velocity.Y + Pixels.FromNumber(medium.Gravity) : AfterGravity(_velocity.Y, medium);
+        Pixels down = IsRising || IsAdrift ? _velocity.Y + medium.Gravity : AfterGravity(_velocity.Y, medium);
         _velocity = _velocity.WithY(down);
     }
 
@@ -3241,7 +3250,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     /// a block that stops speed up and down (<see cref="BlockType.StopsVerticalSpeed"/>), which stops the player's
     /// gravity with their speed. For a movement of a game's own that gathers speed by gravity.
     /// </summary>
-    public virtual Pixels GravityNow => _gravityStopped ? Pixels.Zero : Pixels.FromNumber(Medium.Gravity);
+    public virtual Pixels GravityNow => _gravityStopped ? Pixels.Zero : Medium.Gravity;
 
     /// <summary>
     /// The player's speed downward after one update of <paramref name="medium"/>'s gravity: how it gains, and where
@@ -3253,8 +3262,8 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     /// <remarks>Plainly the medium's gravity added, up to its limit of a fall.</remarks>
     protected virtual Pixels AfterGravity(Pixels speed, PlayerMedium medium)
     {
-        Pixels limit = Pixels.FromNumber(medium.FallSpeedLimit);
-        Pixels faster = speed + Pixels.FromNumber(medium.Gravity);
+        Pixels limit = medium.FallSpeedLimit;
+        Pixels faster = speed + medium.Gravity;
         return faster > limit ? limit : faster;
     }
 
@@ -3270,10 +3279,9 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     public virtual Pixels LaunchSpeed(bool offWall, string form)
     {
         PlayerMedium medium = MediumBelow(form);
-        double speed = offWall
+        return offWall
             ? (JumpsAreBoosted ? medium.BoostedWallJumpSpeed : medium.WallJumpSpeed)
             : (JumpsAreBoosted ? medium.BoostedJumpSpeed : medium.JumpSpeed);
-        return Pixels.FromNumber(speed);
     }
 
     /// <summary>
@@ -3396,8 +3404,22 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     /// in which that changes something of the player says so here.
     /// </summary>
     /// <param name="shot">The shot, still in the room where it ends.</param>
-    protected internal virtual void OnShotEnded(Projectile shot)
+    public virtual void OnShotEnded(Projectile shot)
     {
+    }
+
+    /// <summary>
+    /// Something one of the player's shots hit has turned it another way: the player is told
+    /// (<see cref="OnShotTurned"/>), and then the shot, which says what becomes of it (<see cref="Projectile.OnTurned"/>).
+    /// </summary>
+    /// <param name="shot">The shot, where it was turned and not yet sent on.</param>
+    /// <param name="across">-1 for left, 1 for right, 0 for neither.</param>
+    /// <param name="down">-1 for up, 1 for down, 0 for neither.</param>
+    public virtual void TurnShot(Projectile shot, int across, int down)
+    {
+        ArgumentNullException.ThrowIfNull(shot);
+        OnShotTurned(shot);
+        shot.OnTurned(this, across, down);
     }
 
     /// <summary>
@@ -3532,7 +3554,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
         // Pressed onto the ground, they are on the way down no more.
         (bool OnGround, bool Stopped) pressed = PressOnce();
         if (pressed.OnGround)
-            IsFalling = false;
+            EndFall();
         return pressed;
     }
 
@@ -3603,8 +3625,9 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     /// <summary>
     /// A distance across after the slopes ahead have taken their share of it. A player with no speed up or down, about
     /// to carry the leading edge of their body into sloped ground, moves only the share of the distance each such
-    /// slope lets through, counted as the slopes count it: in 256ths of a pixel, the finer part dropped, at each
-    /// slope in turn, one that lets the whole of it through among them. Every move
+    /// slope lets through, at each slope in turn, one that lets the whole of it through among them; where the game's
+    /// rules say so the distance is counted in 256ths of a pixel, the finer part dropped
+    /// (<see cref="Core.PlayRules.SlopeSharesCountedIn256ths"/>). Every move
     /// of the player's own across takes it (<see cref="MoveAcrossBy"/>), and so does one a game's player makes
     /// besides, by the body they have as it is made.
     /// </summary>
@@ -3617,8 +3640,15 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
         PixelRect body = BodyRect;
         int target = (Position.X + distance).Whole;
         int leading = distance.IsNegative ? target - Values.HalfWidth : target + Values.HalfWidth - 1;
+        bool coarsely = Room.Definition.PlayRules.SlopeSharesCountedIn256ths;
         foreach (int share in Room.Terrain.GroundSharesIn(leading, body.Top, body.Bottom))
         {
+            if (!coarsely)
+            {
+                distance = distance.IsNegative ? -(-distance).Share(share, SlopeShape.WholeShare) : distance.Share(share, SlopeShape.WholeShare);
+                continue;
+            }
+
             long parts = ((long)distance.Whole * 256 + distance.Fraction / 256) * share;
             long whole = Math.DivRem(parts, Pixels.FractionsPerPixel, out long fraction);
             if (fraction < 0)
@@ -3912,10 +3942,97 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     protected virtual IReadOnlyList<PlayerMedium> MediumsInForce => Mediums;
 
     /// <summary>
-    /// How many times over the player's speed across is halved by things clinging to them. Whatever clings raises it
-    /// and lowers it again; it is never taken above <see cref="MostSpeedHalvings"/>.
+    /// How many times over the player's speed across is halved by things clinging to them. Whatever clings says how
+    /// many (<see cref="BeSlowed"/>); it is never taken above <see cref="MostSpeedHalvings"/>.
     /// </summary>
-    public virtual int SpeedHalvings { get; set; }
+    public virtual int SpeedHalvings { get; private set; }
+
+    /// <summary>
+    /// Has what clings to the player halve their speed across so many times, in place of however many it was; none
+    /// frees them of it.
+    /// </summary>
+    /// <param name="times">How many times their speed across is halved.</param>
+    public virtual void BeSlowed(int times)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(times);
+        SpeedHalvings = times;
+    }
+
+    /// <summary>
+    /// Puts the player where something that holds, carries or pushes them has them be, with no terrain asked. What moves
+    /// them against their will moves them by this and the members after it, and writes nothing of theirs.
+    /// </summary>
+    /// <param name="at">Where they are put.</param>
+    public virtual void BeMovedTo(PixelPosition at) => Position = at;
+
+    /// <summary>Moves the player by as much as something that holds, carries or pushes them moves them, with no terrain asked.</summary>
+    /// <param name="by">How far they are moved.</param>
+    public virtual void BeMovedBy(PixelOffset by) => Position += by;
+
+    /// <summary>
+    /// Puts the player somewhere (<see cref="BeMovedTo"/>) and has the view take them to have stood there across, so
+    /// that it does not follow the move as one of their own.
+    /// </summary>
+    /// <param name="at">Where they are put.</param>
+    public virtual void BeMovedAcrossUnfollowed(PixelPosition at)
+    {
+        Position = at;
+        Room.Camera.TakePlayerToHaveStoodAtX(at.X.Whole);
+    }
+
+    /// <summary>
+    /// Puts the player somewhere (<see cref="BeMovedTo"/>) and has the view take them to have stood there up and down,
+    /// so that it does not follow the move as one of their own.
+    /// </summary>
+    /// <param name="at">Where they are put.</param>
+    public virtual void BeMovedDownUnfollowed(PixelPosition at)
+    {
+        Position = at;
+        Room.Camera.TakePlayerToHaveStoodAtY(at.Y.Whole);
+    }
+
+    /// <summary>Takes all the player's speed from them, as something that has hold of them does.</summary>
+    public virtual void BeStopped() => Velocity = PixelVelocity.Zero;
+
+    /// <summary>Takes the player's speed up or down from them and leaves their speed across.</summary>
+    public virtual void BeStoppedUpOrDown() => Velocity = new PixelVelocity(Velocity.X, Pixels.Zero);
+
+    /// <summary>Turns the player's speed up or down the other way, as much as it was.</summary>
+    public virtual void BeTurnedBackUpOrDown() => Velocity = Velocity.WithY(-Velocity.Y);
+
+    /// <summary>
+    /// Cuts the player's speed up or down to so many whole pixels an update, the way it goes and its part of a pixel
+    /// kept.
+    /// </summary>
+    /// <param name="whole">The whole pixels an update it is cut to.</param>
+    public virtual void BeSlowedUpOrDownTo(int whole)
+    {
+        Pixels speed = Velocity.Y.Abs();
+        Velocity = Velocity.WithY(Velocity.Y.IsNegative ? -speed.WithWhole(whole) : speed.WithWhole(whole));
+    }
+
+    /// <summary>Turns the player to face a way, as something that takes hold of them does.</summary>
+    /// <param name="way">The way they are turned to face.</param>
+    public virtual void BeTurnedToFace(Facing way) => Facing = way;
+
+    /// <summary>Has the player aim at nothing but what is ahead of them.</summary>
+    public virtual void LetAimGo() => Aim = Aim.Forward;
+
+    /// <summary>
+    /// Takes energy from the player outright: no equipment lessens it, they are not knocked back and not made
+    /// invincible. For what has worked out itself how much it takes (<see cref="Sap"/> for a hit's).
+    /// </summary>
+    /// <param name="energy">How much is taken.</param>
+    public virtual void Drain(int energy) => Inventory.Lose(Inventory.Energy, energy);
+
+    /// <summary>Gives the player back some of an amount they carry, as something that heals them does.</summary>
+    /// <param name="amount">The amount's name.</param>
+    /// <param name="by">How much of it is given.</param>
+    public virtual void Restore(string amount, int by) => Inventory.Add(amount, by);
+
+    /// <summary>Gives the player back all they can carry of an amount.</summary>
+    /// <param name="amount">The amount's name.</param>
+    public virtual void RestoreAll(string amount) => Inventory.Fill(amount);
 
     /// <summary>The most times the player's speed across can be halved.</summary>
     [Export]
@@ -3979,7 +4096,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
             }
         }
 
-        return harmed || toucher is Enemy;
+        return harmed || toucher is ITouchesPlayer { TouchIsPlayersAttack: true };
     }
 
     /// <summary>
@@ -3998,7 +4115,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
             PixelRect body = BodyRect;
             var reach = new PixelRect(body.Left - 1, body.Top - 1, body.Width + 2, body.Height + 2);
             Hit hit = power.Hit with { Source = this };
-            foreach ((IHittable target, Collider _, HitResult result) in Room.DeliverHit(hit, reach, from: this, landsOn: target => target is not Enemy and not Projectile))
+            foreach ((IHittable target, Collider _, HitResult result) in Room.DeliverHit(hit, reach, from: this, landsOn: target => target is not ITouchesPlayer))
                 OnBodyPowerLanded(power, target, result);
 
             Room.Terrain.TakeHit(hit, reach, atOnce: true, breaks: type => BodyBreaks(power, type));
@@ -4246,7 +4363,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     /// <param name="type">The block's type.</param>
     /// <returns>Whether it does.</returns>
     protected virtual bool Hurts(BlockType type) =>
-        type.Contact == BlockContact.Hurts && (type.HurtsOnlyUnder.Length == 0 || Room.Session.Decisions.To(type.HurtsOnlyUnder, Room)) && !IsCancelled("blocks");
+        type.Contact == BlockContact.Hurts && (type.HurtsOnlyUnder.Length == 0 || Room.Decisions.To(type.HurtsOnlyUnder, Room)) && !IsCancelled("blocks");
 
     /// <summary>
     /// Lands the hit of the blocks a form's fitting was stopped by, those met since there were

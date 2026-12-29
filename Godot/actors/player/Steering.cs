@@ -1,8 +1,8 @@
 namespace Engine.Actors;
 
 /// <summary>
-/// How the player's own speed across stands to the way they face. The speed is a size; with this, and the way the
-/// player faces, it says which way it carries them and whether it is gaining or slowing.
+/// How the player's own speed across is driven. The speed is signed, as every speed is; this says whether what the
+/// player is doing drives it the way they face, leaves it to run, or is slowing it against a turn they have made.
 /// </summary>
 public enum Steering
 {

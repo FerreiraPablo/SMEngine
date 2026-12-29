@@ -2,7 +2,7 @@ namespace Engine.Core;
 
 /// <summary>
 /// Something of a particular game's that lasts the whole session and runs beside play: a countdown, say. The
-/// <see cref="GameDefinition"/> makes each one a session has; anything in the game asks the session for it by type.
+/// <see cref="GameDefinition"/> adds each one a session has, and the session hands it to whatever takes it (<see cref="ITakes{TService}"/>).
 /// </summary>
 /// <remarks>
 /// Each member has a plain answer a service need not give again: nothing begins again, nothing is done in an update of

@@ -49,7 +49,7 @@ public sealed partial class SeenRoom : IViewOf
 
     /// <summary>The part of the room the display shows.</summary>
     [ForMods]
-    private LookRect View => LookRect.Of(_room.Session.Shown.RectOf(_room.Session.Camera));
+    private LookRect View => LookRect.Of(_room.Shown.RectOf(_room.Camera));
 
     /// <summary>The player.</summary>
     [ForMods]
@@ -141,7 +141,7 @@ public sealed partial class SeenRoom : IViewOf
     /// </summary>
     [ForMods]
     private IReadOnlyList<ThingFacts> ItemsLying =>
-        [.. _room.Objects.OfType<Engine.World.Objects.Item>().Where(item => !item.IsCovered && !_room.Session.Progress.Has(item.RememberedAs))
+        [.. _room.Objects.OfType<Engine.World.Objects.Item>().Where(item => !item.IsCovered && !_room.Progress.Has(item.RememberedAs))
             .Select(item => new ThingFacts(LookRect.Of(item.Area), LookColour.OfShown(EntityNode.ChildrenOf<Engine.Actors.Components.ActorVisual>(item))))];
 
     /// <summary>

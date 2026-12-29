@@ -500,6 +500,17 @@ public partial class Room : Node2D, ITriggerTarget
     /// <summary>Its room-wide conditions, those added in play among them, in the order they step.</summary>
     private readonly List<RoomEffect> _roomEffects = [];
 
+    /// <summary>Those of its conditions that shake it, in the order they joined: its own kind, which it makes where it has none.</summary>
+    private readonly List<Earthquake> _quakes = [];
+
+    /// <summary>Takes <paramref name="effect"/>, already set up, among the room's conditions.</summary>
+    private void Keep(RoomEffect effect)
+    {
+        _roomEffects.Add(effect);
+        if (effect is Earthquake quake)
+            _quakes.Add(quake);
+    }
+
     /// <summary>Its scripted sequences, playing or not, in the order they step.</summary>
     private readonly List<RoomSequence> _sequences = [];
 
@@ -527,8 +538,107 @@ public partial class Room : Node2D, ITriggerTarget
     /// <summary>The enemies hurt since the room was set up, by name.</summary>
     private readonly HashSet<string> _hurt = new(StringComparer.Ordinal);
 
-    /// <summary>The session the room is being played in.</summary>
+    /// <summary>
+    /// The session the room is being played in. What is in the room works with the room's own members below, each a part
+    /// the session handed the room, and is handed the services it takes as it joins (<see cref="GameSession.Hand"/>).
+    /// </summary>
     public GameSession Session => _session ?? throw NotSetUp();
+
+    /// <summary>The game the room is of: its rules of play and what it says of its things.</summary>
+    public GameDefinition Definition => Session.Definition;
+
+    /// <summary>What the sounds of the room are asked of.</summary>
+    public SoundRequests Sounds => Session.Sounds;
+
+    /// <summary>The light the room is shown in.</summary>
+    public WorldLight Light => Session.Light;
+
+    /// <summary>How dark the whole screen is.</summary>
+    public ScreenDarkness Darkness => Session.Darkness;
+
+    /// <summary>The view of the room that play goes by.</summary>
+    public Camera Camera => Session.Camera;
+
+    /// <summary>The part of the room on the display.</summary>
+    public ShownView Shown => Session.Shown;
+
+    /// <summary>The cells the view scrolls by.</summary>
+    public IScrollCells ScrollCells => Session.ScrollCells;
+
+    /// <summary>What has happened in the game.</summary>
+    public Progress Progress => Session.Progress;
+
+    /// <summary>The random numbers of play.</summary>
+    public GameRandom Random => Session.Random;
+
+    /// <summary>The clock of play.</summary>
+    public GameClock Clock => Session.Clock;
+
+    /// <summary>The weather over the world.</summary>
+    public Weather Weather => Session.Weather;
+
+    /// <summary>The words the player reads.</summary>
+    public GameText Text => Session.Text;
+
+    /// <summary>How the world's rooms lie and lead to one another.</summary>
+    public WorldLayout Layout => Session.Layout;
+
+    /// <summary>The answers to what the game's data decides.</summary>
+    public DecisionAnswers Decisions => Session.Decisions;
+
+    /// <summary>What the settings of the room's things are read from.</summary>
+    public Engine.Configuration.IConfiguration Configuration => Session.Configuration;
+
+    /// <summary>The mode in control.</summary>
+    public GameMode Mode => Session.Mode;
+
+    /// <summary>The rides that outlast a room.</summary>
+    public Objects.CarriedRide Rides => Session.Rides;
+
+    /// <summary>The assets as the session loads them, drawn with no room's graphics (<see cref="Content"/> is drawn with this room's).</summary>
+    public ContentLibrary PlainContent => Session.Content;
+
+    /// <inheritdoc cref="GameSession.UpdateNumber"/>
+    public long UpdateNumber => Session.UpdateNumber;
+
+    /// <inheritdoc cref="GameSession.PlayedUpdates"/>
+    public long PlayedUpdates => Session.PlayedUpdates;
+
+    /// <inheritdoc cref="GameSession.PlaySeconds"/>
+    public float PlaySeconds => Session.PlaySeconds;
+
+    /// <inheritdoc cref="GameSession.EnemyPasses"/>
+    public long EnemyPasses => Session.EnemyPasses;
+
+    /// <inheritdoc cref="GameSession.PlayView"/>
+    public PixelRect PlayView => Session.PlayView;
+
+    /// <inheritdoc cref="GameSession.ThingsView"/>
+    public PixelRect ThingsView => Session.ThingsView;
+
+    /// <inheritdoc cref="GameSession.AboutPlay"/>
+    public PixelRect AboutPlay(PixelRect window) => Session.AboutPlay(window);
+
+    /// <inheritdoc cref="GameSession.RequestMessage"/>
+    public void RequestMessage(string message, string fanfare = "", int holdUpdates = 0) => Session.RequestMessage(message, fanfare, holdUpdates);
+
+    /// <inheritdoc cref="GameSession.RequestNotice"/>
+    public void RequestNotice(string message) => Session.RequestNotice(message);
+
+    /// <inheritdoc cref="GameSession.DismissNotice"/>
+    public void DismissNotice(string message) => Session.DismissNotice(message);
+
+    /// <inheritdoc cref="GameSession.RequestPause"/>
+    public void RequestPause(PauseAsker by, Action? whenOver = null) => Session.RequestPause(by, whenOver);
+
+    /// <inheritdoc cref="GameSession.RequestQuestion"/>
+    public void RequestQuestion(string message, Action<bool> answered, MessageAfterYes? afterYes = null) => Session.RequestQuestion(message, answered, afterYes);
+
+    /// <inheritdoc cref="GameSession.RequestConversation"/>
+    public void RequestConversation(string file) => Session.RequestConversation(file);
+
+    /// <inheritdoc cref="GameSession.RequestSave"/>
+    public void RequestSave(string room, string entryPoint) => Session.RequestSave(room, entryPoint);
 
     /// <summary>Where the room's assets are loaded from.</summary>
     public ContentLibrary Content => _content ?? Session.Content;
@@ -790,6 +900,7 @@ public partial class Room : Node2D, ITriggerTarget
         ArgumentNullException.ThrowIfNull(entry);
         _session = session;
         _player = player;
+        session.Hand(player);
         _momentRules = [.. Rules, .. session.Rules];
         _gone.Clear();
         _hurt.Clear();
@@ -824,7 +935,7 @@ public partial class Room : Node2D, ITriggerTarget
         _terrain.Settle();
         (_loadedFor, _terrainLoaded) = (null, false);
         ObjectPlaces = new RoomObjectPlaces(Session.Definition.RoomObjectPlaces);
-        _terrain.Places = ObjectPlaces;
+        _terrain.KeepPlacesIn(ObjectPlaces);
 
         // The view takes up the room's screens and how each lets it in.
         int screen = Session.Camera.Screen;
@@ -974,6 +1085,10 @@ public partial class Room : Node2D, ITriggerTarget
         foreach (Node child in GetChildren())
         {
             EnterOnlyLooks(before: child);
+
+            // What joins the room is handed its services as it joins (Join); the rest of the room's is handed them here.
+            if (child is not IRoomEntity)
+                Session.Hand(child);
             switch (child)
             {
                 case global::Engine.Actors.Player:
@@ -1004,7 +1119,7 @@ public partial class Room : Node2D, ITriggerTarget
                     break;
                 case RoomEffect effect:
                     effect.Setup(this);
-                    _roomEffects.Add(effect);
+                    Keep(effect);
                     break;
                 case RoomSequence sequence:
                     _sequences.Add(sequence);
@@ -1016,7 +1131,7 @@ public partial class Room : Node2D, ITriggerTarget
 
         // Where the room's ways out lie is a wall to the enemies' and creatures' own moves, as a doorway's blocks are.
         // One entered by a press is a door behind the room, and stops nothing.
-        _world.WaysOut = [.. _exits.Where(exit => !exit.IsEnteredByPress).Select(exit => exit.Area)];
+        _world.LeaveBy([.. _exits.Where(exit => !exit.IsEnteredByPress).Select(exit => exit.Area)]);
 
         // What the way in changes of the room, it changes now that everything of the room is in it, and the first
         // view is settled again by what it left: a screen it closed or held to its top is so from the first picture.
@@ -1155,7 +1270,7 @@ public partial class Room : Node2D, ITriggerTarget
         if (made is RoomEffect effect)
         {
             effect.Setup(this);
-            _roomEffects.Add(effect);
+            Keep(effect);
         }
 
         place.Made = made;
@@ -1170,7 +1285,10 @@ public partial class Room : Node2D, ITriggerTarget
         if (place.Made is not { } made)
             return;
         if (made is RoomEffect effect)
+        {
             _roomEffects.Remove(effect);
+            _quakes.RemoveAll(quake => ReferenceEquals(quake, effect));
+        }
         RemoveChild(made);
         made.Free();
         place.Made = null;
@@ -1382,8 +1500,8 @@ public partial class Room : Node2D, ITriggerTarget
         // kind that says it steps as the update ends waits until then.
         foreach (RoomEffect effect in _roomEffects)
         {
-            if (!effect.StepsAsUpdateEnds && !stopped.HasFlag(effect.HeldBy))
-                effect.Step(this);
+            if (effect is IStepsAsUpdateOpens opening && effect.IsActive && !stopped.HasFlag(effect.HeldBy))
+                opening.StepAsUpdateOpens(this);
         }
 
         if (!stopped.HasFlag(Stopped.Surroundings))
@@ -1423,8 +1541,8 @@ public partial class Room : Node2D, ITriggerTarget
             // The barriers take the last hit the shots left each of them, unless the room's objects are held still.
             if (!stopped.HasFlag(Stopped.Objects))
             {
-                foreach (Objects.Barrier barrier in _objects.OfType<Objects.Barrier>().ToList())
-                    barrier.TakeLastHit();
+                foreach (ITakesLastHit struck in _objects.OfType<ITakesLastHit>().ToList())
+                    struck.TakeLastHit();
             }
 
             // A shot of the player's that has been turned on them meets them now: it has moved this update, and they
@@ -1670,7 +1788,7 @@ public partial class Room : Node2D, ITriggerTarget
         {
             foreach (RoomSequence sequence in _sequences)
             {
-                if (sequence.PlaysBeforeView)
+                if (sequence is IPlaysBeforeView)
                     sequence.Step(this);
             }
         }
@@ -1684,7 +1802,7 @@ public partial class Room : Node2D, ITriggerTarget
             // Held still, the room's sequences do not move on; each plays only what it keeps going through that.
             if (stopped.HasFlag(Stopped.Surroundings))
                 sequence.StepHeld(this);
-            else if (!sequence.PlaysBeforeView)
+            else if (sequence is not IPlaysBeforeView)
                 sequence.Step(this);
         }
 
@@ -1703,13 +1821,18 @@ public partial class Room : Node2D, ITriggerTarget
         {
             foreach (RoomEffect effect in _roomEffects)
             {
-                if (!effect.StepsAsUpdateEnds || stopped.HasFlag(effect.HeldBy))
+                if (effect is not IStepsAsUpdateEnds closing || stopped.HasFlag(effect.HeldBy))
                     continue;
 
                 // A shake with updates left throws the room on this step of it.
-                shakesEnemies |= effect is Earthquake { IsShaking: true, ThrowsThings: true };
-                throwsRock |= effect is Earthquake { IsShaking: true, ThrowsTiles: true };
-                effect.Step(this);
+                if (closing is IThrowsRoom { IsShaking: true } shake)
+                {
+                    shakesEnemies |= shake.ThrowsThings;
+                    throwsRock |= shake.ThrowsTiles;
+                }
+
+                if (effect.IsActive)
+                    closing.StepAsUpdateEnds(this);
             }
         }
 
@@ -1752,7 +1875,7 @@ public partial class Room : Node2D, ITriggerTarget
                 // Its first move after the room is set up only begins its motion, and is told to no one.
                 if (liquid.Move())
                 {
-                    foreach (ILiquidWatcher watcher in Session.Services.OfType<ILiquidWatcher>())
+                    foreach (ILiquidWatcher watcher in Session.Services.All.OfType<ILiquidWatcher>())
                         watcher.LiquidMoved(Session, liquid);
                 }
             }
@@ -1948,10 +2071,10 @@ public partial class Room : Node2D, ITriggerTarget
     /// </summary>
     /// <param name="entity">Anything that lives in a room, in it or about to be.</param>
     private static bool HoldsPlace(IRoomEntity entity) =>
-        entity is Pickup or Remains or Projectile { Side: not HitSide.Player } or Effect { HoldsPlace: true };
+        entity is IHoldsPlace { HoldsPlace: true };
 
     /// <summary>Where something the enemies launched or left is kept: among the room's count, or uncounted.</summary>
-    private LaunchedThings PlacesFor(IRoomEntity entity) => entity is Projectile { TakesNoPlace: true } ? _uncounted : _launched;
+    private LaunchedThings PlacesFor(IRoomEntity entity) => entity is IHoldsPlace { IsUncounted: true } ? _uncounted : _launched;
 
     /// <summary>Whether the room has room for something more the enemies launch or leave.</summary>
     public bool HasFreePlace => _launched.HasRoom;
@@ -2186,7 +2309,11 @@ public partial class Room : Node2D, ITriggerTarget
     /// The turn the room is shown with, or null while it is level. The player and the room's objects are drawn where
     /// the turn puts them; where they are, and everything that acts on it, is unchanged.
     /// </summary>
-    public RoomTurn? ShownTurn { get; set; }
+    public RoomTurn? ShownTurn { get; private set; }
+
+    /// <summary>Shows the room turned about a place, until it is shown otherwise or set up again.</summary>
+    /// <param name="turn">The turn it is shown with; null for none.</param>
+    public void ShowTurned(RoomTurn? turn) => ShownTurn = turn;
 
     /// <summary>Records that the thing placed in the room under <paramref name="name"/> is gone: dead, or opened.</summary>
     /// <param name="name">The thing's name in the room's file. It is remembered until the room is next set up.</param>
@@ -2309,7 +2436,7 @@ public partial class Room : Node2D, ITriggerTarget
     }
 
     /// <summary>How hard the room is shaking right now; zero when it is still.</summary>
-    public int ShakeStrength => _roomEffects.OfType<Earthquake>().FirstOrDefault(quake => quake.IsShaking)?.Strength ?? 0;
+    public int ShakeStrength => _quakes.FirstOrDefault(quake => quake.IsShaking)?.Strength ?? 0;
 
     /// <summary>
     /// Whether the room has just begun to shake as <paramref name="shake"/> says: a shake of that strength, length,
@@ -2320,7 +2447,7 @@ public partial class Room : Node2D, ITriggerTarget
     public bool HasJustBegunShaking(RoomShake shake)
     {
         ArgumentNullException.ThrowIfNull(shake);
-        return _roomEffects.OfType<Earthquake>().Any(quake =>
+        return _quakes.Any(quake =>
             quake.HasJustBegun && quake.Strength == shake.Strength && quake.Updates == shake.Updates && quake.Way == shake.Way
             && quake.Reach == shake.Reach);
     }
@@ -2400,13 +2527,13 @@ public partial class Room : Node2D, ITriggerTarget
     /// <summary>The room's earthquake, made where it has none.</summary>
     private Earthquake OwnEarthquake()
     {
-        Earthquake? quake = _roomEffects.OfType<Earthquake>().FirstOrDefault();
+        Earthquake? quake = _quakes.FirstOrDefault();
         if (quake is null)
         {
             quake = new Earthquake { Name = "Earthquake", EffectName = "earthquake", StartsActive = false };
             AddChild(quake);
             quake.Setup(this);
-            _roomEffects.Add(quake);
+            Keep(quake);
         }
 
         return quake;
@@ -2428,9 +2555,9 @@ public partial class Room : Node2D, ITriggerTarget
         change.ShowOn(Terrain, source);
         foreach (Backdrop backdrop in _backdrops)
             change.ShowOn(backdrop, source);
-        foreach (Objects.Fixture fixture in GetChildren().OfType<Objects.Fixture>())
+        foreach (IRecolouredWithRoom placed in GetChildren().OfType<IRecolouredWithRoom>())
         {
-            foreach (IRecoloured part in fixture.FindChildren("*", owned: false).OfType<IRecoloured>())
+            foreach (IRecoloured part in placed.RecolouredParts)
                 change.ShowOn(part, source);
         }
     }
@@ -2444,7 +2571,7 @@ public partial class Room : Node2D, ITriggerTarget
     [ForMods]
     public void ShowBackdrops(bool shown)
     {
-        foreach (Backdrop backdrop in _backdrops.Where(backdrop => backdrop is not TurningFloor))
+        foreach (Backdrop backdrop in _backdrops.Where(backdrop => backdrop.LiesBehindRoom))
             backdrop.Visible = shown;
     }
 
@@ -2467,8 +2594,9 @@ public partial class Room : Node2D, ITriggerTarget
     {
         ArgumentNullException.ThrowIfNull(effect);
         AddChild(effect);
+        Session.Hand(effect);
         effect.Setup(this);
-        _roomEffects.Add(effect);
+        Keep(effect);
     }
 
     /// <summary>
@@ -2679,6 +2807,7 @@ public partial class Room : Node2D, ITriggerTarget
         }
 
         // The thing enters first, since entering is when it sizes or makes its colliders; then they are registered.
+        Session.Hand(entity);
         entity.EnterRoom(this);
         foreach (Collider collider in EntityNode.CollidersOf((Node)entity))
             Collision.Register(collider);
@@ -2787,11 +2916,10 @@ public partial class Room : Node2D, ITriggerTarget
             List<Objects.Barrier> barriers = exit.HeadsOf(GetChildren().OfType<Objects.Barrier>(), _terrain!.TileSize);
             foreach (Objects.Barrier barrier in barriers)
             {
-                (barrier.DataFile, barrier.RememberedAs, barrier.PlainOnce) = (head.DataFile, head.RememberedAs, head.PlainOnce);
-                (barrier.HeldShutBy, barrier.HeldOpenBy, barrier.Remembered) = (null, null, World.Objects.Barrier.RememberedAsWhat.Plain);
+                barrier.StandAsHead(head.DataFile, head.RememberedAs, head.PlainOnce);
                 if (head.RememberedAs.Length > 0 && barrier.PresentWhen is { Kind: ConditionKind.EnteredAt } entered && entered.About == exit.Name)
                 {
-                    barrier.PresentWhen = null;
+                    barrier.BeThereAlways();
                     exit.PutBeside(barrier, _terrain.TileSize);
                 }
             }
@@ -3008,7 +3136,7 @@ public partial class Room : Node2D, ITriggerTarget
         // enemies themselves are never thrown, but for what is set in its rock (a carved block that wakes, a door's
         // cap: ISetInRock), shown wherever its tiles are shown: thrown with them, and shifted with them where a wall
         // rattles (Terrain.ShownShift); and on an update the room is held still nothing is thrown.
-        Earthquake? quake = _shownStill ? null : _roomEffects.OfType<Earthquake>().FirstOrDefault(quake => quake.IsActive);
+        Earthquake? quake = _shownStill ? null : _quakes.FirstOrDefault(quake => quake.IsActive);
         Vector2I thrown = quake?.Thrown ?? Vector2I.Zero;
         Vector2I corner = shown.CornerOf(camera);
         // The room itself is drawn between pixels where things are shown finely; what is placed by the view is placed

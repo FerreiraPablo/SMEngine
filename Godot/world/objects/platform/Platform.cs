@@ -1,4 +1,5 @@
 using Engine.Actors;
+using Engine.Actors.Components;
 using Engine.Collision;
 using Engine.Mods;
 using Engine.Shared;
@@ -42,25 +43,6 @@ public partial class Platform : RoomObject, ITriggerTarget
         Told,
     }
 
-    /// <summary>What a platform is doing.</summary>
-    public enum Doing
-    {
-        /// <summary>Waiting at its home to be set off.</summary>
-        Waiting,
-
-        /// <summary>Going to the far end of its line.</summary>
-        Going,
-
-        /// <summary>At the far end.</summary>
-        AtFarEnd,
-
-        /// <summary>Coming home.</summary>
-        Returning,
-
-        /// <summary>At its home, resting before it waits again.</summary>
-        RestingAtHome,
-    }
-
     /// <summary>The word that sets it off.</summary>
     public const string Start = "start";
 
@@ -100,15 +82,14 @@ public partial class Platform : RoomObject, ITriggerTarget
     [Export]
     public virtual int RiderReach { get; set; }
 
-    /// <summary>What it is doing.</summary>
-    public virtual Doing Does { get; private set; }
+    /// <summary>What it is doing; none before it is in a room.</summary>
+    private StateMachine<Platform>? _stage;
+
+    /// <summary>Whether it is at the far end of its line, resting there or staying.</summary>
+    public virtual bool IsAtFarEnd => _stage?.Current is AtFarEnd;
 
     /// <summary>The end of its line it was placed at.</summary>
     private PixelPosition _home;
-    /// <summary>The updates left of its rest at an end of its line.</summary>
-    private Countdown _wait;
-    /// <summary>Whether its rest is one it stays in, going no further.</summary>
-    private bool _stays;
 
     /// <summary>Whether the player stands on it.</summary>
     public virtual bool IsRidden => Riders.IsRidden(Solid, Room.Player, RiderReach);
@@ -121,7 +102,7 @@ public partial class Platform : RoomObject, ITriggerTarget
     protected override void OnEnterRoom()
     {
         _home = Position;
-        WaitAtHome();
+        _stage = new StateMachine<Platform>(this, new Waiting(this));
     }
 
     /// <summary>Told a word by a trigger of the room, a rule or another thing of it.</summary>
@@ -130,68 +111,117 @@ public partial class Platform : RoomObject, ITriggerTarget
     {
         if (what != Start)
             throw new InvalidOperationException($"The platform \"{Name}\" is told to \"{what}\", which it does not know.");
-        if (Does is Doing.Waiting or Doing.RestingAtHome)
-            Does = Doing.Going;
-        else if (Does == Doing.AtFarEnd)
-            Does = Doing.Returning;
+        if (_stage?.Current is Waiting or RestingAtHome)
+            _stage.ChangeTo(new Going());
+        else if (_stage?.Current is AtFarEnd)
+            _stage.ChangeTo(new Returning());
     }
 
     /// <inheritdoc/>
-    protected override void OnStep()
+    protected override void OnStep() => _stage?.Step();
+
+    /// <summary>A rest at an end of its line: a count of updates, or one it stays in, going no further.</summary>
+    /// <param name="updates">How many updates it lasts; less than nothing for one it stays in.</param>
+    private struct Rest(int updates)
     {
-        switch (Does)
+        /// <summary>Whether it is one it stays in.</summary>
+        private readonly bool _stays = updates < 0;
+
+        /// <summary>The updates left of it.</summary>
+        private Countdown _wait = Countdown.Of(Math.Max(updates, 0));
+
+        /// <summary>Counts it down by one update, where it is not one stayed in, and returns whether it is over.</summary>
+        /// <returns>True once it is over; never for one stayed in.</returns>
+        public bool Rested()
         {
-            case Doing.Waiting:
-                if (IsSetOff())
-                    Does = Doing.Going;
-                break;
-
-            case Doing.Going:
-                if (ReturnsWhenLeft && !IsRidden)
-                    Does = Doing.Returning;
-                else if (MoveToward(_home + PixelOffset.FromWhole(Travels.X, Travels.Y), Speed))
-                    Rest(Doing.AtFarEnd, RestsAtFarEnd);
-                break;
-
-            case Doing.AtFarEnd:
-                if (ReturnsWhenLeft ? !IsRidden : !_stays && Rested())
-                    Does = Doing.Returning;
-                break;
-
-            case Doing.Returning:
-                if (ReturnsWhenLeft && Begins == Beginning.StoodOn && IsRidden)
-                    Does = Doing.Going;
-                else if (MoveToward(_home, ReturnSpeed > 0 ? ReturnSpeed : Speed))
-                    Rest(Doing.RestingAtHome, RestsAtHome);
-                break;
-
-            case Doing.RestingAtHome:
-                if (!_stays && Rested())
-                    WaitAtHome();
-                break;
-
-            default:
-                throw new InvalidOperationException($"A platform has no step {Does}.");
+            if (_stays)
+                return false;
+            _wait = _wait.Stepped();
+            return _wait.IsOver;
         }
     }
 
-    /// <summary>Waits at its home to be set off, counting from now where it is set off by time.</summary>
-    protected virtual void WaitAtHome()
+    /// <summary>Waiting at its home to be set off, counting from when it began to wait where it is set off by time.</summary>
+    /// <param name="owner">The platform, whose settings say how long.</param>
+    private sealed class Waiting(Platform owner) : State<Platform>
     {
-        Does = Doing.Waiting;
-        _wait = Countdown.Of(Begins == Beginning.AfterUpdates ? BeginsAt : 0);
+        /// <summary>The updates left before one set off by time goes.</summary>
+        private Countdown _wait = Countdown.Of(owner.Begins == Beginning.AfterUpdates ? owner.BeginsAt : 0);
+
+        /// <inheritdoc/>
+        public override State<Platform> Step(Platform owner)
+        {
+            bool waited = false;
+            if (owner.Begins == Beginning.AfterUpdates)
+            {
+                _wait = _wait.Stepped();
+                waited = _wait.IsOver;
+            }
+
+            return owner.IsSetOff(waited) ? new Going() : this;
+        }
+    }
+
+    /// <summary>Going to the far end of its line.</summary>
+    private sealed class Going : State<Platform>
+    {
+        /// <inheritdoc/>
+        public override State<Platform> Step(Platform owner)
+        {
+            if (owner.ReturnsWhenLeft && !owner.IsRidden)
+                return new Returning();
+            return owner.MoveToward(owner._home + PixelOffset.FromWhole(owner.Travels.X, owner.Travels.Y), Pixels.FromNumber(owner.Speed))
+                ? new AtFarEnd(owner.RestsAtFarEnd)
+                : this;
+        }
+    }
+
+    /// <summary>At the far end of its line.</summary>
+    /// <param name="updates">How many updates it rests there; less than nothing to stay until told.</param>
+    private sealed class AtFarEnd(int updates) : State<Platform>
+    {
+        private Rest _rest = new(updates);
+
+        /// <inheritdoc/>
+        public override State<Platform> Step(Platform owner) =>
+            (owner.ReturnsWhenLeft ? !owner.IsRidden : _rest.Rested()) ? new Returning() : this;
+    }
+
+    /// <summary>Coming home.</summary>
+    private sealed class Returning : State<Platform>
+    {
+        /// <inheritdoc/>
+        public override State<Platform> Step(Platform owner)
+        {
+            if (owner.ReturnsWhenLeft && owner.Begins == Beginning.StoodOn && owner.IsRidden)
+                return new Going();
+            return owner.MoveToward(owner._home, Pixels.FromNumber(owner.ReturnSpeed > 0 ? owner.ReturnSpeed : owner.Speed))
+                ? new RestingAtHome(owner.RestsAtHome)
+                : this;
+        }
+    }
+
+    /// <summary>At its home, resting before it waits again.</summary>
+    /// <param name="updates">How many updates it rests there; less than nothing to stay until told.</param>
+    private sealed class RestingAtHome(int updates) : State<Platform>
+    {
+        private Rest _rest = new(updates);
+
+        /// <inheritdoc/>
+        public override State<Platform> Step(Platform owner) => _rest.Rested() ? new Waiting(owner) : this;
     }
 
     /// <summary>Whether what sets it off has come.</summary>
+    /// <param name="waited">Whether, for one set off by time, its updates have passed.</param>
     /// <returns>True once it has.</returns>
-    protected virtual bool IsSetOff()
+    protected virtual bool IsSetOff(bool waited)
     {
         switch (Begins)
         {
             case Beginning.AtOnce:
                 return true;
             case Beginning.AfterUpdates:
-                return Rested();
+                return waited;
             case Beginning.PlayerNear:
                 return Math.Abs(Room.Player.Position.X.Whole - Position.X.Whole) < BeginsAt;
             case Beginning.StoodOn:
@@ -203,37 +233,19 @@ public partial class Platform : RoomObject, ITriggerTarget
         }
     }
 
-    /// <summary>Begins a rest of <paramref name="updates"/> at an end of its line; a negative rest is one it stays in.</summary>
-    /// <param name="at">Which rest it is, by the end it is at.</param>
-    /// <param name="updates">How many updates it lasts; less than nothing for one it stays in.</param>
-    protected virtual void Rest(Doing at, int updates)
-    {
-        Does = at;
-        _stays = updates < 0;
-        _wait = Countdown.Of(Math.Max(updates, 0));
-    }
-
-    /// <summary>Counts its wait down by one update, and returns whether it is over.</summary>
-    /// <returns>True once it is over.</returns>
-    protected virtual bool Rested()
-    {
-        _wait = _wait.Stepped();
-        return _wait.IsOver;
-    }
-
     /// <summary>
     /// Moves it one update's way toward <paramref name="goal"/> and returns whether it has arrived. Whoever stood on it
     /// before it moved goes with it by the whole pixels it moved.
     /// </summary>
     /// <param name="goal">Where it is going.</param>
-    /// <param name="pace">How fast it goes, in pixels an update.</param>
+    /// <param name="pace">How fast it goes, an update.</param>
     /// <returns>True once it has arrived.</returns>
-    protected virtual bool MoveToward(PixelPosition goal, double pace)
+    protected virtual bool MoveToward(PixelPosition goal, Pixels pace)
     {
         bool ridden = IsRidden;
         PixelPosition before = Position;
         PixelOffset left = goal - Position;
-        PixelOffset by = Heading.Of(left).Velocity(Pixels.FromNumber(pace)).OverOneUpdate;
+        PixelOffset by = Heading.Of(left).Velocity(pace).OverOneUpdate;
         bool arrives = left.X.Abs() <= by.X.Abs() && left.Y.Abs() <= by.Y.Abs();
         Position = arrives ? goal : Position + by;
         if (ridden)

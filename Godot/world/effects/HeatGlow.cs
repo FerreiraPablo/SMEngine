@@ -146,7 +146,7 @@ public partial class HeatGlow : Node2D, IPlaced, IRecoloured
         }
 
         // With glows switched off, nothing of it shows, its light with it.
-        Visible = room.Session.Light.Shows(Look.Lighting);
+        Visible = room.Light.Shows(Look.Lighting);
         // It lies over the tiles that glow, wherever they are shown: thrown with them as the room shakes (#4426).
         Position = room.Terrain.Position;
 
@@ -154,8 +154,8 @@ public partial class HeatGlow : Node2D, IPlaced, IRecoloured
         // a flash shows as plainly as with no dark (#4283).
         // A glow of its own, beyond the red the dark took, and the light it throws are given at the share every glow and
         // light is (#4673).
-        Color plain = RedAsShown.Plain(room.Session.Light);
-        float given = room.Session.Light.Given;
+        Color plain = RedAsShown.Plain(room.Light);
+        float given = room.Light.Given;
         foreach (Glowing glow in AllGlows)
         {
             float strength = (GlowsRedAsShown ? plain.R : Glow * given) * glow.Brightness * glow.Share;
@@ -192,7 +192,7 @@ public partial class HeatGlow : Node2D, IPlaced, IRecoloured
                 : throw new InvalidOperationException($"The heat glow \"{Name}\" is shown colours by \"{source}\", which it does not glow with.");
             string layout = room.Terrain.LayoutFile;
             string written = $"{layout[..^".json".Length]}.{effect}";
-            glow = new Glowing(this, this, source, room.Session.Content.ReadPicture($"{written}.glow.png"), room.Session.Content.ReadPicture($"{written}.glow_front.png"), room.Terrain.TileSize);
+            glow = new Glowing(this, this, source, room.PlainContent.ReadPicture($"{written}.glow.png"), room.PlainContent.ReadPicture($"{written}.glow_front.png"), room.Terrain.TileSize);
             _glows[source] = glow;
             _backdropGlows[source] = [.. BackdropGlows(room, source, effect)];
             int size = room.Terrain.TileSize;
@@ -244,12 +244,12 @@ public partial class HeatGlow : Node2D, IPlaced, IRecoloured
             if (named.Length == 0)
                 continue;
             string written = $"{named[..^".png".Length]}.{effect}";
-            if (!room.Session.Content.Has($"{written}.glow.png"))
+            if (!room.PlainContent.Has($"{written}.glow.png"))
                 continue;
             if (backdrop.MovingFile.Length > 0)
                 throw new InvalidOperationException($"The backdrop \"{backdrop.Name}\" of \"{room.Name}\" glows in \"{effect}\" and steps through pictures; its glow is of one picture.");
-            yield return new Glowing(this, backdrop, $"{source}{backdrop.Name}", room.Session.Content.ReadPicture($"{written}.glow.png"),
-                room.Session.Content.ReadPicture($"{written}.glow_front.png"), room.Terrain.TileSize);
+            yield return new Glowing(this, backdrop, $"{source}{backdrop.Name}", room.PlainContent.ReadPicture($"{written}.glow.png"),
+                room.PlainContent.ReadPicture($"{written}.glow_front.png"), room.Terrain.TileSize);
         }
     }
 

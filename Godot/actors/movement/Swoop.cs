@@ -1,3 +1,4 @@
+using Engine.Actors.Components;
 using Engine.Collision;
 using Engine.Shared;
 
@@ -25,18 +26,25 @@ public sealed class Swoop
     /// <summary>How its moves are tried; null for the way the game gives its enemies.</summary>
     public MoveOptions? Options { get; set; }
 
-    /// <summary>What it is doing.</summary>
-    public SwoopStage Stage { get; private set; }
+    /// <summary>What it is doing; none until it is first launched or moved, while it is perched.</summary>
+    private StateMachine<IMoves>? _stage;
 
-    private Pixels _perch;
+    /// <summary>What its move of this update is reported as.</summary>
+    private MoveReport _report;
+
+    /// <summary>Its stages, which are those of the one mover it moves.</summary>
+    /// <param name="mover">The mover.</param>
+    private StateMachine<IMoves> StageOf(IMoves mover) => _stage ??= new StateMachine<IMoves>(mover, new Perched());
+
+    /// <summary>Whether it is waiting on its perch to be launched.</summary>
+    public bool IsPerched => _stage is null || _stage.Current is Perched;
 
     /// <summary>Starts a dive from where <paramref name="mover"/> is, the way it faces. One already swooping goes on as it was.</summary>
     public void Launch(IMoves mover)
     {
-        if (Stage != SwoopStage.Perched)
-            return;
-        _perch = mover.Position.Y;
-        Stage = SwoopStage.Diving;
+        StateMachine<IMoves> stage = StageOf(mover);
+        if (stage.Current is Perched)
+            stage.ChangeTo(new Diving(this, mover.Position.Y));
     }
 
     /// <summary>
@@ -45,35 +53,47 @@ public sealed class Swoop
     /// </summary>
     public MoveReport Step(IMoves mover)
     {
-        if (Stage == SwoopStage.Perched)
-            return MoveReport.Nothing;
-        bool hitWall = Moving.Across(mover, mover.Facing.Toward(AcrossSpeed), Options).Blocked;
-        if (Stage == SwoopStage.Diving)
-        {
-            bool hitFloor = Moving.Down(mover, DiveSpeed, Options).Blocked;
-            if (hitFloor || mover.Position.Y.Whole - _perch.Whole >= Depth)
-                Stage = SwoopStage.Climbing;
-            return new MoveReport(hitWall, hitFloor, false, false, false);
-        }
-
-        Pixels left = mover.Position.Y - _perch;
-        bool hitCeiling = Moving.Down(mover, -(left < ClimbSpeed ? left : ClimbSpeed), Options).Blocked;
-        bool perched = hitCeiling || mover.Position.Y <= _perch;
-        if (perched)
-            Stage = SwoopStage.Perched;
-        return new MoveReport(hitWall, false, hitCeiling, false, perched);
+        _report = MoveReport.Nothing;
+        StageOf(mover).Step();
+        return _report;
     }
-}
 
-/// <summary>What a <see cref="Swoop"/> is doing.</summary>
-public enum SwoopStage
-{
     /// <summary>Waiting on its perch to be launched.</summary>
-    Perched,
+    private sealed class Perched : State<IMoves>
+    {
+        /// <inheritdoc/>
+        public override State<IMoves> Step(IMoves owner) => this;
+    }
 
-    /// <summary>Going down.</summary>
-    Diving,
+    /// <summary>Going down and across, until it has gone its depth or met the ground.</summary>
+    /// <param name="swoop">The swoop, whose settings it dives by.</param>
+    /// <param name="perch">How high its perch was.</param>
+    private sealed class Diving(Swoop swoop, Pixels perch) : State<IMoves>
+    {
+        /// <inheritdoc/>
+        public override State<IMoves> Step(IMoves owner)
+        {
+            bool hitWall = Moving.Across(owner, owner.Facing.Toward(swoop.AcrossSpeed), swoop.Options).Blocked;
+            bool hitFloor = Moving.Down(owner, swoop.DiveSpeed, swoop.Options).Blocked;
+            swoop._report = new MoveReport(hitWall, hitFloor, false, false, false);
+            return hitFloor || owner.Position.Y.Whole - perch.Whole >= swoop.Depth ? new Climbing(swoop, perch) : this;
+        }
+    }
 
-    /// <summary>Going back up.</summary>
-    Climbing,
+    /// <summary>Going back up and across, until it is as high as its perch was or meets a ceiling.</summary>
+    /// <param name="swoop">The swoop, whose settings it climbs by.</param>
+    /// <param name="perch">How high its perch was.</param>
+    private sealed class Climbing(Swoop swoop, Pixels perch) : State<IMoves>
+    {
+        /// <inheritdoc/>
+        public override State<IMoves> Step(IMoves owner)
+        {
+            bool hitWall = Moving.Across(owner, owner.Facing.Toward(swoop.AcrossSpeed), swoop.Options).Blocked;
+            Pixels left = owner.Position.Y - perch;
+            bool hitCeiling = Moving.Down(owner, -(left < swoop.ClimbSpeed ? left : swoop.ClimbSpeed), swoop.Options).Blocked;
+            bool perched = hitCeiling || owner.Position.Y <= perch;
+            swoop._report = new MoveReport(hitWall, false, hitCeiling, false, perched);
+            return perched ? new Perched() : this;
+        }
+    }
 }

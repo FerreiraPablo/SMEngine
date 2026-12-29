@@ -126,7 +126,7 @@ public partial class Spawner : RoomObject
     protected virtual bool PlacesItself => false;
 
     /// <summary>The view its places are chosen by: the part of the room play goes by, as it stands.</summary>
-    protected virtual PixelRect ViewForPlaces => Room.Session.PlayView;
+    protected virtual PixelRect ViewForPlaces => Room.PlayView;
 
     /// <summary>Whether <paramref name="other"/> shares its places, so that the two never hold the same one: it names the same set.</summary>
     /// <param name="other">Another spawner of the room.</param>
@@ -169,7 +169,7 @@ public partial class Spawner : RoomObject
         switch (Chooses)
         {
             case PlaceChoice.ByChance:
-                return free[Room.Session.Random.NextBelow(free.Count)];
+                return free[Room.Random.NextBelow(free.Count)];
 
             case PlaceChoice.InViewFirst:
                 return free.Where(InView).DefaultIfEmpty(free[0]).First();

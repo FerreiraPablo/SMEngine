@@ -15,7 +15,7 @@ namespace Engine.Actors;
 /// </summary>
 [ModKind("shot")]
 [ModOverridable]
-public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured, Core.ISoundSource, Engine.Looks.IDrawnByLook, IHasModCode, World.IGivesLight
+public partial class Projectile : Node2D, IRoomEntity, IHittable, IMeetsShots, ITouchesPlayer, IHoldsPlace, Ui.IRecoloured, Core.ISoundSource, Engine.Looks.IDrawnByLook, IHasModCode, World.IGivesLight
 {
     /// <summary>The pixels the light it carries reaches, about its place; null for one that carries none.</summary>
     public virtual PixelRect? Lit => _settings.Light is { } light ? World.IGivesLight.Box(Position, light) : null;
@@ -53,6 +53,22 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
 
     /// <summary>What the other side's shots meet of it; null for one they pass by.</summary>
     private Collider? _hurtbox;
+
+    /// <summary>What of it the room's mover moves, shaped as its area is; null until it is first moved so.</summary>
+    private Collider? _body;
+
+    /// <summary>How it moves when it stops short of terrain, passing what stands of its launcher's; null until it first moves so.</summary>
+    private MoveOptions? _shortOfTerrain;
+
+    /// <summary>
+    /// How it moves when it leads with its side and rests against what stops it: tried where the move ends, a move of
+    /// no distance too, and left at the start of its pixel.
+    /// </summary>
+    private static readonly MoveOptions AgainstTerrain = new()
+    {
+        Tries = WayTried.WhereItEnds, Slopes = SlopeTreatment.Wall, StoppedBySolids = false, StoppedByWaysOut = true,
+        TriedWhenStill = true, RestsAtPixelStart = true,
+    };
 
     /// <summary>What draws it; null until it is in a room, and for one that shows nothing.</summary>
     private ActorVisual? _visual;
@@ -201,7 +217,11 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
     public new virtual PixelPosition Position { get; set; }
 
     /// <summary>Its speed.</summary>
-    public virtual PixelVelocity Velocity { get; set; }
+    public virtual PixelVelocity Velocity { get; protected set; }
+
+    /// <summary>Sends the projectile on at a speed, as what launched it does once it is in the room.</summary>
+    /// <param name="speed">The speed it goes on at.</param>
+    public virtual void BeSentAt(PixelVelocity speed) => Velocity = speed;
 
     /// <summary>The hit it delivers.</summary>
     public virtual Hit Hit => _hit ?? throw new InvalidOperationException("The projectile has no hit.");
@@ -215,8 +235,23 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
     /// <summary>Whatever launched it.</summary>
     public virtual ICollisionOwner? Launcher => _launcher;
 
-    /// <summary>Whether it takes none of the room's count of places, as what launched it says (<see cref="Enemy.ShotsTakePlaces"/>).</summary>
-    public virtual bool TakesNoPlace => _launcher is Enemy { ShotsTakePlaces: false };
+    /// <summary>Whether it takes none of the room's count of places, as what launched it says (<see cref="ILaunchesShots.ShotsTakePlaces"/>).</summary>
+    public virtual bool TakesNoPlace => _launcher is ILaunchesShots { ShotsTakePlaces: false };
+
+    /// <summary>A shot that is not the player's holds one of the room's places for what the enemies launch and leave.</summary>
+    bool IHoldsPlace.HoldsPlace => Side != HitSide.Player;
+
+    /// <inheritdoc/>
+    bool IHoldsPlace.IsUncounted => TakesNoPlace;
+
+    /// <summary>A shot meets another once all the shots have moved.</summary>
+    bool IMeetsShots.MetAsShotsMove => false;
+
+    /// <summary>A shot that ends on another is counted on while what it leaves plays out.</summary>
+    bool IMeetsShots.FreesShotsEndedOnIt => false;
+
+    /// <summary>A shot's touch on a player whose body is an attack does nothing only when the attack hurt or destroyed it.</summary>
+    bool ITouchesPlayer.TouchIsPlayersAttack => false;
 
     /// <summary>The room it is in.</summary>
     protected virtual Room Room => _room ?? throw new InvalidOperationException("The projectile is not in a room.");
@@ -294,12 +329,12 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
             // What an enemy launches glows, and lights the room about it, by its pictures' emission maps where they
             // have them (the experiment of #3999): a fireball, thrown magma; or shines lighting nothing, by their maps
             // to shine by: a thrown blade of light. Nothing else of it glows.
-            if (_launcher is Enemy)
+            if (_launcher is ILaunchesShots { ShotsGlow: true })
             {
                 AddChild(new SurfaceEmission { Name = "Glow", GlowsByMap = true, ShinesPast = true });
                 AddChild(new SurfaceEmission { Name = "Shine", GlowsByMap = true, Map = "shine", Strength = 0 });
                 // And it glows faintly all over, but for those, as its enemy does: the slime a boss spits (#4395).
-                SurfaceEmission.AddFaintTo(_visual, room.Session.Definition.LaunchedGlow);
+                SurfaceEmission.AddFaintTo(_visual, room.Definition.LaunchedGlow);
             }
             else
             {
@@ -501,40 +536,15 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
         if (HasEnded)
             return;
 
-        // One an enemy's answer spent goes now, on its own update, having met the enemies whose turns came after.
-        if (_spent != Spent.No)
-        {
-            SettleSpent(room);
-            return;
-        }
+        Stage.Of(this).Step();
+    }
 
-        // One shot down with no end of its own to play goes now, on its own next update: until here it was still
-        // shown, where it was shot, and still held its place among what the room's enemies launch and leave.
-        if (_shotDown && _settings.ShotTimeline.Length == 0)
-        {
-            // One that leaves something when shot down rolls for it as an enemy would.
-            if (_settings.Drops is { } drops)
-                Pickups.Dropped(room, drops, Position);
-            End(room);
-            return;
-        }
-
-        // One shot down that has played its end out goes on the update after the end's last: its last picture shows
-        // its time through, still harming to the touch, and what it leaves it leaves then.
-        if (_shotDown && _timeline is { IsOver: true })
-        {
-            FinishShotDown(room);
-            return;
-        }
-
-        // One whose timeline is its life goes on the update after the timeline's last: its last picture shows its
-        // time through, and through it the projectile still moves and still harms what meets it.
-        if (_timeline is { IsOver: true } && !_shotDown && _settings.LastsUpdates == 0)
-        {
-            End(room);
-            return;
-        }
-
+    /// <summary>
+    /// Plays the update of one still in play: it ages, leaves its trail, moves and plays its timeline's step.
+    /// </summary>
+    /// <param name="room">The room it is in.</param>
+    protected virtual void PlayOn(Room room)
+    {
         Age++;
         LeaveTrail(room);
 
@@ -592,7 +602,7 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
     protected virtual void MoveForUpdate(Room room)
     {
         // Shot down, it holds still and only meets what is where it lies.
-        if (_shotDown)
+        if (IsShotDown)
         {
             Velocity = PixelVelocity.Zero;
             Travel(room);
@@ -637,7 +647,7 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
 
         if (_settings.ViewMargin >= 0)
         {
-            PixelRect view = room.Session.PlayView;
+            PixelRect view = room.PlayView;
             int margin = _settings.ViewMargin;
             int below = _settings.ViewMarginBelow >= 0 ? _settings.ViewMarginBelow : margin;
             var allowed = new PixelRect(view.Left - margin, view.Top - margin, view.Width + margin * 2, view.Height + margin + below);
@@ -649,7 +659,7 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
         else if (_settings.ViewMarginBelow >= 0)
         {
             // It may go anywhere but too far below the view, by its middle.
-            PixelRect view = room.Session.PlayView;
+            PixelRect view = room.PlayView;
             if (Position.Y.Whole >= view.Top + view.Height + _settings.ViewMarginBelow)
                 Leave(room);
         }
@@ -751,15 +761,12 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
     /// <param name="side">Whose hit it is: the player's, the enemies' or the room's.</param>
     /// <returns>True where one can.</returns>
     public virtual bool IsHitBy(HitSide side) =>
-        _settings.MetByShot != ProjectileMetBy.Ignored && side != Side && !HasEnded && (!_shotDown || _meetingShots)
-        && _spent == Spent.No;
+        _settings.MetByShot != ProjectileMetBy.Ignored && side != Side && !HasEnded && (!IsShotDown || _meetingShots)
+        && !IsSpent;
 
     /// <summary>How a shot an enemy's answer has spent goes on its next update.</summary>
     protected internal enum Spent
     {
-        /// <summary>It is not spent.</summary>
-        No,
-
         /// <summary>It ends, leaving what it leaves.</summary>
         Ends,
 
@@ -767,16 +774,102 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
         LeavingNothing,
     }
 
+    /// <summary>What has become of it: on its way, shot down, or spent; none until it is first asked, while it is on its way.</summary>
+    private Components.StateMachine<Projectile>? _fate;
+
+    /// <summary>What has become of a projectile, each stage saying how its update is played.</summary>
+    private abstract class Stage : Components.State<Projectile>
+    {
+        /// <summary>The stages of a projectile, which begins on its way.</summary>
+        /// <param name="owner">The projectile.</param>
+        public static Components.StateMachine<Projectile> Of(Projectile owner) =>
+            owner._fate ??= new Components.StateMachine<Projectile>(owner, new OnItsWay());
+    }
+
+    /// <summary>On its way: it moves and meets what it meets.</summary>
+    private sealed class OnItsWay : Stage
+    {
+        /// <inheritdoc/>
+        public override Components.State<Projectile> Step(Projectile owner)
+        {
+            Room room = owner.Room;
+            // One whose timeline is its life goes on the update after the timeline's last: its last picture shows its
+            // time through, and through it the projectile still moves and still harms what meets it.
+            if (owner._timeline is { IsOver: true } && owner._settings.LastsUpdates == 0)
+                owner.End(room);
+            else
+                owner.PlayOn(room);
+            return Of(owner).Current;
+        }
+    }
+
+    /// <summary>Shot down, and playing its end out where it is, or waiting to go on its next update.</summary>
+    private sealed class ShotDown : Stage
+    {
+        /// <inheritdoc/>
+        public override Components.State<Projectile> Step(Projectile owner)
+        {
+            Room room = owner.Room;
+            if (owner._settings.ShotTimeline.Length == 0)
+            {
+                // One shot down with no end of its own to play goes now, on its own next update: until here it was still
+                // shown, where it was shot, and still held its place among what the room's enemies launch and leave.
+                // One that leaves something when shot down rolls for it as an enemy would.
+                if (owner._settings.Drops is { } drops)
+                    Pickups.Dropped(room, drops, owner.Position);
+                owner.End(room);
+            }
+            else if (owner._timeline is { IsOver: true })
+            {
+                // One shot down that has played its end out goes on the update after the end's last: its last picture shows
+                // its time through, still harming to the touch, and what it leaves it leaves then.
+                owner.FinishShotDown(room);
+            }
+            else
+            {
+                owner.PlayOn(room);
+            }
+
+            return Of(owner).Current;
+        }
+    }
+
     /// <summary>
-    /// Whether an enemy's answer has spent it, and how it then goes. A shot of the player's is tried against each
-    /// enemy in that enemy's turn, and the answer that would end it only spends it: it lies where it is, still
-    /// delivering its hit to the enemies whose turns come after and tried against their shots (but for a class
-    /// that says otherwise, <see cref="MeetsShotsWhenSpent"/>), until its own next update takes it away. So one shot
-    /// harms every enemy it lies on in one pass. The enemy it was spent on meets it again when a part of it meets
+    /// Spent by an enemy's answer, or on a shot of theirs: it goes on its own next update. A shot of the player's is
+    /// tried against each enemy in that enemy's turn, and the answer that would end it only spends it: it lies where
+    /// it is, still delivering its hit to the enemies whose turns come after and tried against their shots (but for a
+    /// class that says otherwise, <see cref="MeetsShotsWhenSpent"/>), until its own next update takes it away. So one
+    /// shot harms every enemy it lies on in one pass. The enemy it was spent on meets it again when a part of it meets
     /// shots later in its turn (<see cref="Enemy.TryPlayerShotsNow"/>): that later test does not ask whether the shot
     /// is spent, and the enemy's own answer says which parts answer at which moment.
     /// </summary>
-    private Spent _spent;
+    /// <param name="how">How it then goes.</param>
+    /// <param name="shotDown">Whether it had been shot down before it was spent.</param>
+    private sealed class BeingSpent(Spent how, bool shotDown) : Stage
+    {
+        /// <summary>How it goes on its next update.</summary>
+        public Spent How => how;
+
+        /// <summary>Whether it was shot down, before it was spent or since.</summary>
+        public bool WasShotDown { get; set; } = shotDown;
+
+        /// <summary>Whether what spent it was one of the enemies' shots, met in the room's pass of the player's shots against them.</summary>
+        public bool OnTheirShots { get; set; }
+
+        /// <inheritdoc/>
+        public override Components.State<Projectile> Step(Projectile owner)
+        {
+            // One an enemy's answer spent goes now, on its own update, having met the enemies whose turns came after.
+            owner.SettleSpent(owner.Room);
+            return Of(owner).Current;
+        }
+    }
+
+    /// <summary>Whether it was shot down and is playing its end out where it is, or waits to go on its next update.</summary>
+    protected virtual bool IsShotDown => _fate?.Current is ShotDown or BeingSpent { WasShotDown: true };
+
+    /// <summary>Whether an enemy's answer, or a shot of theirs, has spent it, so that it goes on its next update.</summary>
+    protected virtual bool IsSpent => _fate?.Current is BeingSpent;
 
     /// <summary>
     /// Whether an enemy's answer ended it. What it leaves then is not its own to be counted with it: whoever counts a
@@ -788,13 +881,17 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
     /// <param name="room">The room it is taken out of, and in which it leaves its ending where the answer lets it.</param>
     protected virtual void SettleSpent(Room room)
     {
-        Spent how = _spent;
-        _spent = Spent.No;
-        if (how == Spent.LeavingNothing)
+        Components.StateMachine<Projectile> stage = Stage.Of(this);
+        if (stage.Current is BeingSpent spent)
         {
-            OnEnded(room);
-            Leave(room);
-            return;
+            // It is spent no longer, whatever becomes of it.
+            stage.ChangeTo(spent.WasShotDown ? new ShotDown() : new OnItsWay());
+            if (spent.How == Spent.LeavingNothing)
+            {
+                OnEnded(room);
+                Leave(room);
+                return;
+            }
         }
 
         // Only an enemy's answer, in that enemy's turn, spends a shot.
@@ -807,7 +904,7 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
     /// <param name="target">What answered; only an enemy makes what is left not counted with the shot (<see cref="EndedOnEnemy"/>).</param>
     protected virtual void EndOn(Room room, IHittable target)
     {
-        EndedOnEnemy = target is Enemy;
+        EndedOnEnemy = target is IMeetsShots { FreesShotsEndedOnIt: true };
         End(room);
     }
 
@@ -827,15 +924,15 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
     public virtual void TurnOnLauncher(Room room)
     {
         ArgumentNullException.ThrowIfNull(room);
-        if (_launcher is not Player)
+        if (_launcher is not IShotOwner)
             throw new InvalidOperationException($"\"{Name}\" is turned on the player who launched it, and no player did.");
-        _meetsLauncherFrom = room.Session.Clock.Updates + 1;
+        _meetsLauncherFrom = room.Clock.Updates + 1;
     }
 
     /// <summary>Whether it meets the player who launched it on the update numbered <paramref name="update"/>.</summary>
     /// <param name="update">The update, by the session's count.</param>
     /// <returns>True where it does on that update.</returns>
-    public virtual bool MeetsLauncherAt(long update) => _meetsLauncherFrom is { } from && update >= from && !HasEnded && _spent == Spent.No;
+    public virtual bool MeetsLauncherAt(long update) => _meetsLauncherFrom is { } from && update >= from && !HasEnded && !IsSpent;
 
     /// <summary>Has the shot gone on its next update with nothing of its own left behind, unless something has spent it already.</summary>
     public virtual void GoLeavingNothing() => Spend(Spent.LeavingNothing);
@@ -844,8 +941,9 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
     /// <param name="how">How it is to go on its next update.</param>
     protected virtual void Spend(Spent how)
     {
-        if (_spent == Spent.No)
-            _spent = how;
+        Components.StateMachine<Projectile> stage = Stage.Of(this);
+        if (stage.Current is not BeingSpent)
+            stage.ChangeTo(new BeingSpent(how, shotDown: stage.Current is ShotDown));
     }
 
     /// <summary>
@@ -854,9 +952,6 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
     /// </summary>
     protected virtual bool DeliversHitNow => _settings.DeliversHit;
 
-    /// <summary>Whether it was shot down and is playing its end out where it is, or waits to go on its next update.</summary>
-    private bool _shotDown;
-
     /// <summary>
     /// Whether it is in its turn of the room's pass of the player's shots against the enemies', having stopped shots
     /// as its turn began: shot down by one of them, it is met by the rest of them all the same.
@@ -864,7 +959,7 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
     private bool _meetingShots;
 
     /// <summary>Whether it harms what it meets now: shot down, it does, whatever its settings said of it.</summary>
-    protected virtual bool HarmsNow => _shotDown || DeliversHitNow;
+    protected virtual bool HarmsNow => IsShotDown || DeliversHitNow;
 
     /// <summary>
     /// Whether it stays through every touch of its target from here on, whatever its settings say and though it was
@@ -876,7 +971,7 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
     /// <summary>How it meets its target now: one that outlasts a touch stays; else, shot down, it ends on it, whatever its settings said of it.</summary>
     protected virtual ProjectileTarget MeetsTargetAs =>
         OutlastsTouch ? ProjectileTarget.PassesThroughAndRehits
-        : _shotDown ? ProjectileTarget.Ends
+        : IsShotDown ? ProjectileTarget.Ends
         : _settings.MeetingTarget;
 
     /// <summary>Takes a hit that landed on it, which shoots it down, is turned back by it or does nothing, as its settings say.</summary>
@@ -893,7 +988,11 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
                 // ends on it. One with an end of its own plays it, from the start again for each shot that strikes
                 // it, and leaves what it drops as that end is over, in the place it held; one with none goes on its
                 // next update (Step).
-                _shotDown = true;
+                Components.StateMachine<Projectile> stage = Stage.Of(this);
+                if (stage.Current is BeingSpent spent)
+                    spent.WasShotDown = true;
+                else if (stage.Current is not ShotDown)
+                    stage.ChangeTo(new ShotDown());
                 Velocity = PixelVelocity.Zero;
                 if (_settings.ShotTimeline.Length > 0)
                     PlayTimeline(_settings.ShotTimeline);
@@ -1209,27 +1308,25 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
     protected virtual bool MoveAgainstTerrain(Room room, Pixels distance, bool across)
     {
         ArgumentNullException.ThrowIfNull(room);
-        PixelPosition from = Position;
-        Position = across ? new PixelPosition(Position.X + distance, Position.Y) : new PixelPosition(Position.X, Position.Y + distance);
-        int way = distance.IsNegative ? -1 : 1;
-        PixelRect side = LeadingStrip(across, distance.IsNegative);
-        EdgeStop stop = room.Terrain.StopsEdge(side, across ? way : 0, across ? 0 : way, SlopeTreatment.Wall);
-        if (!stop.Stopped)
-        {
-            PixelRect? standing = room.Collision.OpenToPlayerAloneOver(side)
-                ?? room.Collision.Overlapping(side, ColliderRole.Solid).FirstOrDefault(solid => solid.StandsAsTerrain)?.RoomRect;
-            if (standing is not { } stopper)
-                return false;
+        Collider body = BodyToMove();
+        return (across ? room.Mover.MoveAcross(body, distance, AgainstTerrain) : room.Mover.MoveDown(body, distance, AgainstTerrain)).Blocked;
+    }
 
-            // How far the side lies into what stopped it is how far back it rests, as from a tile.
-            int into = across
-                ? (way > 0 ? side.Left - stopper.Left + 1 : stopper.Right - side.Left)
-                : (way > 0 ? side.Top - stopper.Top + 1 : stopper.Bottom - side.Top);
-            stop = new EdgeStop(true, into, false);
+    /// <summary>
+    /// What of the projectile the room's mover moves: a body shaped as its area is now
+    /// (<see cref="Area"/>), which nothing else meets.
+    /// </summary>
+    /// <returns>The body, where the projectile stands.</returns>
+    protected virtual Collider BodyToMove()
+    {
+        if (_body is null)
+        {
+            _body = new Collider { Name = "Body", Role = ColliderRole.Body };
+            AddChild(_body);
         }
 
-        RestAgainst(stop, across, way, from);
-        return true;
+        _body.Rect = Area.MovedBy(-Position.X.Whole, -Position.Y.Whole);
+        return _body;
     }
 
     /// <summary>
@@ -1243,7 +1340,7 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
     /// <returns>True while it carries on.</returns>
     protected virtual bool MeetTerrainAtLaunch(Room room)
     {
-        bool asRightAndDown = room.Session.Definition.PlayRules.ShotAtLaunchTriedGoingRightAndDown;
+        bool asRightAndDown = room.Definition.PlayRules.ShotAtLaunchTriedGoingRightAndDown;
         return (_launchedAcross != 0 && MeetTerrainWithEdge(room, across: true, backward: _launchedAcross < 0 && (!asRightAndDown || _launchedDown == 0)))
             || (!HasEnded && _launchedDown != 0 && MeetTerrainWithEdge(room, across: false, backward: !asRightAndDown && _launchedDown < 0));
     }
@@ -1437,14 +1534,14 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
         // the room is reached here only by a shot that does not meet such things where its moves end.
         // One that touches nothing of the room reaches none of them at all.
         bool byTerrainArea = _settings.MeetsTerrainBy != ProjectileTerrainBy.FrontEdge && _settings.MeetsRoomThings;
-        if (!MeetTargets(room, area, target => target is not Projectile and not Enemy { ActsWithObjects: false } && !StandsAsPartOfRoom(target)
-            && !((byTerrainArea || !_settings.MeetsRoomThings) && target is Enemy)).CarriesOn)
+        if (!MeetTargets(room, area, target => target is not IMeetsShots { MetAsShotsMove: false } && !StandsAsPartOfRoom(target)
+            && !((byTerrainArea || !_settings.MeetsRoomThings) && target is IMeetsShots)).CarriesOn)
         {
             return false;
         }
 
         if (byTerrainArea && !MeetTargets(
-            room, meetsStanding, target => (!MeetsStandingThingsAtEnd && StandsAsPartOfRoom(target)) || target is Enemy { ActsWithObjects: true }).CarriesOn)
+            room, meetsStanding, target => (!MeetsStandingThingsAtEnd && StandsAsPartOfRoom(target)) || target is IMeetsShots { MetAsShotsMove: true }).CarriesOn)
         {
             return false;
         }
@@ -1483,11 +1580,11 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
         // One spent on a shot of theirs in this same pass is only marked, and shoots down every other of their shots
         // that stands in its square all the same.
         if (HasEnded || enemyShot.HasEnded || !HarmsNow || !MeetsShots || Side != HitSide.Player
-            || (_spent != Spent.No && !_spentOnTheirShots && !MeetsShotsWhenSpent))
+            || (_fate?.Current is BeingSpent { OnTheirShots: false } && !MeetsShotsWhenSpent))
         {
             return;
         }
-        int square = Room.Session.Definition.ShotMeetingSquare;
+        int square = Room.Definition.ShotMeetingSquare;
         bool meet = square <= 0
             ? Area.Overlaps(enemyShot.Area)
             : SquareOf(Position.X.Whole, square) == SquareOf(enemyShot.Position.X.Whole, square)
@@ -1508,14 +1605,13 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
 
             if (landed && MeetsTargetAs == ProjectileTarget.Ends)
             {
-                _spentOnTheirShots |= _spent == Spent.No;
+                bool unspent = !IsSpent;
                 Spend(Spent.LeavingNothing);
+                if (unspent && _fate?.Current is BeingSpent spent)
+                    spent.OnTheirShots = true;
             }
         }
     }
-
-    /// <summary>Whether what spent it was one of the enemies' shots, met in the room's pass of the player's shots against them.</summary>
-    private bool _spentOnTheirShots;
 
     /// <summary>
     /// Whether the projectile is tried against the other side's shots at all. A projectile of its own class that
@@ -1575,7 +1671,7 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
     /// Delivers the projectile's hit to what lies in <paramref name="area"/>, of the targets <paramref name="landsOn"/>
     /// lets it be tried against, and does what each answer calls for. Returns whether it carries on travelling this
     /// update. Where <paramref name="spends"/> is asked, as it is of the player's shot tried against one enemy in
-    /// that enemy's turn, an answer that would end it only spends it (<see cref="_spent"/>).
+    /// that enemy's turn, an answer that would end it only spends it (<see cref="IsSpent"/>).
     /// </summary>
     /// <param name="room">The room its hit is delivered in.</param>
     /// <param name="area">What of the projectile meets them, in room pixels.</param>
@@ -1622,11 +1718,10 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
                 case HitResult.TurnedBack:
                     // Its target sends it another way, and the player whose shot it is launches it anew that way:
                     // it is still theirs, and meets nothing more this update.
-                    if (target is not ITurnsShots turner || _launcher is not Player player)
+                    if (target is not ITurnsShots turner || _launcher is not IShotOwner owner)
                         throw new InvalidOperationException($"\"{(target as Node)?.Name}\" turned back a hit of \"{Name}\", and either does not say which way or the shot is no player's.");
                     (int across, int down) = turner.TurnedWay(Hit);
-                    player.OnShotTurned(this);
-                    OnTurned(player, across, down);
+                    owner.TurnShot(this, across, down);
                     if (turner.TurnsShotsOnTheirOwner && !HasEnded)
                         TurnOnLauncher(room);
                     return (false, answered);
@@ -1744,7 +1839,7 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
     /// <param name="room">The room it moves in.</param>
     /// <param name="distance">How far; less than nothing for leftward.</param>
     /// <returns>True where terrain stopped it.</returns>
-    protected virtual bool MoveAcrossMeetingTerrain(Room room, Pixels distance) => MoveMeetingTerrain(room, new PixelOffset(distance, Pixels.Zero));
+    protected virtual bool MoveAcrossMeetingTerrain(Room room, Pixels distance) => MoveShortOfTerrain(room, distance, across: true);
 
     /// <summary>
     /// Moves the projectile down by <paramref name="distance"/>, upward when negative, a pixel at a time, stopping short
@@ -1753,7 +1848,7 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
     /// <param name="room">The room it moves in.</param>
     /// <param name="distance">How far; less than nothing for upward.</param>
     /// <returns>True where terrain stopped it.</returns>
-    protected virtual bool MoveDownMeetingTerrain(Room room, Pixels distance) => MoveMeetingTerrain(room, new PixelOffset(Pixels.Zero, distance));
+    protected virtual bool MoveDownMeetingTerrain(Room room, Pixels distance) => MoveShortOfTerrain(room, distance, across: false);
 
     /// <summary>
     /// Whether a solid that stands as part of the room, as a door's cap does, lies in <paramref name="area"/>. Such a
@@ -1772,27 +1867,27 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
     /// room this way stops at a doorway as at the wall about it, whether its door is shut or open.
     /// </summary>
     /// <param name="room">The room it moves in.</param>
-    /// <param name="offset">The move, along one axis only: the other part is nothing.</param>
+    /// <param name="distance">How far; less than nothing for left or up.</param>
+    /// <param name="across">Whether it moves across; otherwise down.</param>
     /// <returns>Whether something stopped it short.</returns>
-    protected virtual bool MoveMeetingTerrain(Room room, PixelOffset offset)
+    protected virtual bool MoveShortOfTerrain(Room room, Pixels distance, bool across)
     {
-        PixelPosition target = Position + offset;
-        int across = target.X.Whole - Position.X.Whole, down = target.Y.Whole - Position.Y.Whole;
-        for (int moved = 0; moved < Math.Abs(across) + Math.Abs(down); moved++)
+        ArgumentNullException.ThrowIfNull(room);
+        if (_shortOfTerrain is null || !ReferenceEquals(_shortOfTerrain.PassesStandingOf, _launcher))
         {
-            PixelRect ahead = Area.MovedBy(Math.Sign(across), Math.Sign(down));
-            if (room.Terrain.IsSolidIn(ahead, SlopeTreatment.Wall) || StandingSolidIn(room, ahead) || room.Collision.OpenToPlayerAloneOver(ahead) is not null)
+            _shortOfTerrain = new MoveOptions
             {
-                // It rests against what stopped it, with nothing left over.
-                Position = PixelPosition.FromWhole(Position.X.Whole, Position.Y.Whole);
-                return true;
-            }
-
-            Position += PixelOffset.FromWhole(Math.Sign(across), Math.Sign(down));
+                Slopes = SlopeTreatment.Wall, StoppedBySolids = false, StoppedByWaysOut = true, LandsFlush = false, PassesStandingOf = _launcher,
+            };
         }
 
-        Position = new PixelPosition(target.X.WithWhole(Position.X.Whole), target.Y.WithWhole(Position.Y.Whole));
-        return false;
+        Collider body = BodyToMove();
+        if (!(across ? room.Mover.MoveAcross(body, distance, _shortOfTerrain) : room.Mover.MoveDown(body, distance, _shortOfTerrain)).Blocked)
+            return false;
+
+        // It rests against what stopped it, with nothing left over either way.
+        Position = PixelPosition.FromWhole(Position.X.Whole, Position.Y.Whole);
+        return true;
     }
 
     /// <summary>Called as the projectile is stopped by terrain or a solid, before it ends.</summary>
@@ -1809,7 +1904,7 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
     /// <param name="player">The player whose shot it is.</param>
     /// <param name="across">-1 for left, 1 for right, 0 for neither.</param>
     /// <param name="down">-1 for up, 1 for down, 0 for neither.</param>
-    protected virtual void OnTurned(Player player, int across, int down)
+    protected internal virtual void OnTurned(Player player, int across, int down)
     {
         ArgumentNullException.ThrowIfNull(player);
         player.Weapons.LaunchAnew(player, this, across, down);
@@ -1858,7 +1953,7 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
             return;
 
         // The player who launched it is told that their shot ends here.
-        (_launcher as Player)?.OnShotEnded(this);
+        (_launcher as IShotOwner)?.OnShotEnded(this);
 
         // What it leaves lies at its middle, or at its front: half its size on along each way it was launched.
         PixelPosition at = _settings.EndsAtFront
@@ -1895,9 +1990,9 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
         }
 
         if (_settings.EndingSound.Length > 0)
-            room.Session.Sounds.Request(_settings.EndingSound, from: this);
+            room.Sounds.Request(_settings.EndingSound, from: this);
         if (_settings.EndingRumble is { } rumble)
-            room.Session.Sounds.RequestRumble(rumble);
+            room.Sounds.RequestRumble(rumble);
     }
 
     /// <summary>
@@ -1925,7 +2020,7 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured
     {
         _settings.TerrainShake?.Start(room);
         if (_settings.TerrainSound.Length > 0)
-            room.Session.Sounds.Request(_settings.TerrainSound, from: this);
+            room.Sounds.Request(_settings.TerrainSound, from: this);
     }
 
     /// <summary>

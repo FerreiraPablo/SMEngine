@@ -4,13 +4,6 @@ using Godot;
 namespace Engine.Core;
 
 /// <summary>
-/// What is asked of the notice: to show <paramref name="Message"/>, or to put it away if it is the one up.
-/// </summary>
-/// <param name="Message">The message, by name.</param>
-/// <param name="Shows">True to show it, false to put it away.</param>
-public readonly record struct NoticeRequest(string Message, bool Shows);
-
-/// <summary>
 /// A message shown as a notice over play (<see cref="GameSession.RequestNotice"/>): it opens and closes as the game's
 /// message box does, but play goes on under it, nothing need be pressed, and it closes on its own after a while.
 /// </summary>
@@ -78,7 +71,7 @@ public partial class MessageNotice : Node
     {
         if (_box is not { } box || _style is not { } style)
             return;
-        box.Shown?.Step();
+        (box.Shown as Ui.IStepsWhileShown)?.Step();
         if (_closing)
         {
             _radius -= style.RadiusStep;

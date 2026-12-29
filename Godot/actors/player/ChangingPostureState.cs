@@ -105,7 +105,7 @@ public partial class ChangingPostureState : PlayerState
         {
             if (!owner.TrySetForm(_form))
                 return;
-            owner.Room.Session.Camera.TakePlayerToHaveStoodAtY(owner.Position.Y.Whole);
+            owner.Room.Camera.TakePlayerToHaveStoodAtY(owner.Position.Y.Whole);
             return;
         }
 
@@ -122,7 +122,7 @@ public partial class ChangingPostureState : PlayerState
         owner.DropIntoSmallerForm(drop);
 
         // The view takes them to have stood where the drop leaves them.
-        owner.Room.Session.Camera.TakePlayerToHaveStoodAtY(owner.Position.Y.Whole);
+        owner.Room.Camera.TakePlayerToHaveStoodAtY(owner.Position.Y.Whole);
     }
 
     /// <inheritdoc/>

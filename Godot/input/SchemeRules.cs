@@ -3,33 +3,6 @@ using Engine.Shared;
 
 namespace Engine.Input;
 
-/// <summary>How a player stands, as the rules of a scheme go by it (<see cref="SchemeRules"/>).</summary>
-public enum SchemeStance
-{
-    /// <summary>Doing anything else, in which the player is asked as ever.</summary>
-    Other,
-
-    /// <summary>On their feet and not going anywhere: standing, or turning about.</summary>
-    Standing,
-
-    /// <summary>Running.</summary>
-    Running,
-
-    /// <summary>Crouched.</summary>
-    Crouching,
-
-    /// <summary>In the air and upright: a jump, a fall, a turn in the air.</summary>
-    Airborne,
-
-    /// <summary>In the air and spinning, which a shot straightens out.</summary>
-    Spinning,
-}
-
-/// <summary>The two intents an aim's diagonal is asked by.</summary>
-/// <param name="Up">The one that aims up at an angle.</param>
-/// <param name="Down">The one that aims down at an angle.</param>
-public readonly record struct AngleIntents(GameAction Up, GameAction Down);
-
 /// <summary>
 /// Rules of control any game may offer, each a part a scheme may use as it settles the player's intents
 /// (<see cref="ControlScheme.Settle"/>): standing still to aim, and keeping to an aim's diagonal. Each asks its question of what any player has (<see cref="SchemeSituation"/>); the
@@ -141,32 +114,5 @@ public static class SchemeRules
         bool pressed = counts && input.WasPressed(way);
         input = input.Without(way);
         return pressed ? input.With([], [way]) : input;
-    }
-}
-
-/// <summary>
-/// The way away from a wall, held for a player launched from it: for some played updates after, the way they then face is
-/// held in place of whatever the player holds across, so that a hold toward the wall, which a thumb on a stick cannot let
-/// go of in time, does not steer them back into it (#4854). A scheme keeps one, and asks it once each played update.
-/// </summary>
-/// <param name="updates">For how many played updates the way away is held.</param>
-public sealed class HeldAway(int updates)
-{
-    /// <summary>The way away from the wall last launched from, and the played updates left that it is held for.</summary>
-    private (Facing Away, int Updates) _held;
-
-    /// <summary><paramref name="input"/> while the way away is held; asked once each played update, which counts the hold down.</summary>
-    /// <param name="input">The commands as settled so far.</param>
-    /// <param name="launched">The way the player was launched away from a wall as this update began; none where they were not.</param>
-    public GameInput In(GameInput input, Facing? launched)
-    {
-        ArgumentNullException.ThrowIfNull(input);
-        if (launched is { } away)
-            _held = (away, updates);
-        if (_held.Updates <= 0)
-            return input;
-        _held.Updates--;
-        GameAction held = _held.Away == Facing.Right ? GameAction.Right : GameAction.Left;
-        return input.Without(GameAction.Left).Without(GameAction.Right).With([held], []);
     }
 }

@@ -150,7 +150,7 @@ public partial class RealWater : Node2D, IPlaced, Engine.Looks.IOnlyLook, Engine
 
     /// <summary>It is shown while the effects are drawn in depth (3D EFFECTS); with them off, the liquid draws itself
     /// by its own pictures.</summary>
-    public bool IsShown => _room is { } room && room.Session.Light.Shows(Engine.World.Look.InDepth);
+    public bool IsShown => _room is { } room && room.Light.Shows(Engine.World.Look.InDepth);
 
     /// <summary>
     /// It gives <c>draw_liquid</c>, drawing its water in the place of the liquid it is the look of; <c>draw_diving_splash</c>, its own
@@ -219,7 +219,7 @@ public partial class RealWater : Node2D, IPlaced, Engine.Looks.IOnlyLook, Engine
             if (_bubbles is null)
                 room.AddChild(_bubbles = new BreathBubbles());
             (double x, double y) = breath.ShownMiddle;
-            _bubbles.Breathe(new Vector2((float)x, (float)y), room.Session.PlaySeconds, room.Player.Facing == Engine.Shared.Facing.Left);
+            _bubbles.Breathe(new Vector2((float)x, (float)y), room.PlaySeconds, room.Player.Facing == Engine.Shared.Facing.Left);
         }
     }
 
@@ -229,7 +229,7 @@ public partial class RealWater : Node2D, IPlaced, Engine.Looks.IOnlyLook, Engine
         if (_bubbles is not { } bubbles || _water is not { } water || _room is not { } room)
             return;
         (Color shallow, Color deep) = ColoursOf(water, room);
-        bubbles.Show(room.Session.PlaySeconds, shown && DrawsBreath, new BreathBubbles.InWater(FillsRoom(water, room) ? null : water.Surface.Whole, shallow, deep, Daylight(room)));
+        bubbles.Show(room.PlaySeconds, shown && DrawsBreath, new BreathBubbles.InWater(FillsRoom(water, room) ? null : water.Surface.Whole, shallow, deep, Daylight(room)));
     }
 
     /// <summary>The bubbles beside it go with it.</summary>
@@ -248,14 +248,14 @@ public partial class RealWater : Node2D, IPlaced, Engine.Looks.IOnlyLook, Engine
         if (_colours is { } known)
             return known;
         FrameTimeline body = water.Type.Body ?? throw new InvalidOperationException($"The water \"{water.Name}\" has no picture of its body to take its colours from.");
-        Color own = OwnColour(room.Session.Content.DrawnWith(room.Terrain.Graphics).LoadTexture(body.Steps[0].Picture));
+        Color own = OwnColour(room.PlainContent.DrawnWith(room.Terrain.Graphics).LoadTexture(body.Steps[0].Picture));
         (Color, Color) made = (own.Lightened(0.25f), own.Darkened(0.55f));
         _colours = made;
         return made;
     }
 
     /// <summary>How bright the water is lit, by how much of the light the world's dark leaves.</summary>
-    private static float Daylight(Room room) => room.Session.Light.Left * 2.2f;
+    private static float Daylight(Room room) => room.Light.Left * 2.2f;
 
     /// <summary>
     /// An update of the look clock: the player and the enemies are watched going through the water, and the player
@@ -280,7 +280,7 @@ public partial class RealWater : Node2D, IPlaced, Engine.Looks.IOnlyLook, Engine
         if (_room is { } room && ReferenceEquals(room.Liquid, _water)
             && signal is { IsCue: false, Name: Engine.Looks.LookSignals.PlayerEnteredLiquid or Engine.Looks.LookSignals.PlayerLeftLiquid })
         {
-            _stir.Crossed(signal.Name == Engine.Looks.LookSignals.PlayerEnteredLiquid, room.Session.PlaySeconds);
+            _stir.Crossed(signal.Name == Engine.Looks.LookSignals.PlayerEnteredLiquid, room.PlaySeconds);
         }
     }
 
@@ -344,7 +344,7 @@ public partial class RealWater : Node2D, IPlaced, Engine.Looks.IOnlyLook, Engine
 
         (Liquid water, Room room, ShaderMaterial look) = (_water, _room, _look);
         _drewLiquid = true;
-        look.SetShaderParameter(DarkensUniform, room.Session.Light.Shows(Engine.World.Look.Lighting) ? 1f : 0f);
+        look.SetShaderParameter(DarkensUniform, room.Light.Shows(Engine.World.Look.Lighting) ? 1f : 0f);
         PixelRect body = room.Player.BodyRect;
         look.SetShaderParameter(PlayerUniform, new Vector4(body.Left, body.Top, body.Right, body.Bottom));
 
@@ -362,7 +362,7 @@ public partial class RealWater : Node2D, IPlaced, Engine.Looks.IOnlyLook, Engine
         // decides, not its tide: a tide lifting and dropping it across that row drew a surface, and lightened the water
         // below it, on every swell.
         look.SetShaderParameter(SurfacedUniform, FillsRoom(water, room) ? 0f : 1f);
-        SelfModulate = room.Session.Light.Shining;
+        SelfModulate = room.Light.Shining;
         look.SetShaderParameter(DaylightUniform, Daylight(room));
         QueueRedraw();
     }

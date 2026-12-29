@@ -57,15 +57,15 @@ public partial class TypedWords : RoomSequence
             var layer = new ScreenLayer { Name = "Warning", Layer = 5 };
             AddChild(layer);
             string layoutFile = $"{LayoutFolder}/{Message}.json";
-            TypedWarningData layout = room.Session.Content.Data<TypedWarningData>(layoutFile);
+            TypedWarningData layout = room.PlainContent.Data<TypedWarningData>(layoutFile);
             _text = new TypedText
             {
-                Name = "Words", Font = LetterFont.Read(room.Session.Content, layout.Font), Position = new Vector2(layout.X, layout.Y),
+                Name = "Words", Font = LetterFont.Read(room.PlainContent, layout.Font), Position = new Vector2(layout.X, layout.Y),
                 UpdatesPerCharacter = layout.UpdatesPerLetter, UndelayedCharacters = layout.UndelayedLetters,
                 Sound = layout.LetterSound, LettersPerSound = layout.LettersPerSound,
             };
             layer.AddChild(_text);
-            _text.Type(room.Session.Text.Get(Message));
+            _text.Type(room.Text.Get(Message));
             _subtitle = SecondWording(room, layout, layoutFile);
             if (_subtitle is not null)
                 layer.AddChild(_subtitle);
@@ -73,7 +73,7 @@ public partial class TypedWords : RoomSequence
         }
 
         TypedText text = _text ?? throw new InvalidOperationException("The warning is not being typed.");
-        text.Step(room.Session.Sounds);
+        text.Step(room.Sounds);
         if (_subtitle is not null && elapsed == _subtitleAfter)
             _subtitle.Visible = true;
         return text.IsOver;
@@ -95,7 +95,7 @@ public partial class TypedWords : RoomSequence
             return null;
         _subtitleAfter = second.ShownAfter ?? throw new ContentException(layoutFile, $"does not say when its second wording \"{Subtitle}\" shows.");
         var shown = new Node2D { Name = "Subtitle", Visible = false };
-        PlacedWords.Lay(shown, second.Words, room.Content, room.Session.Text);
+        PlacedWords.Lay(shown, second.Words, room.Content, room.Text);
         return shown;
     }
 

@@ -52,6 +52,33 @@ public sealed record MoveOptions
     public bool RestsAgainstSlopes { get; init; }
 
     /// <summary>
+    /// For a move tried at every pixel: whether one right or down that ends part of the way into a pixel, with
+    /// something in its way one pixel on, is stopped there, flush, and does not carry that part of a pixel into it. A
+    /// move that does not land so is stopped only by what a whole pixel of its way comes to, and ends beside a wall
+    /// with its part of a pixel kept, as a shot that stops short of terrain does.
+    /// </summary>
+    public bool LandsFlush { get; init; } = true;
+
+    /// <summary>
+    /// For a move tried only where it ends: whether a move of no distance is tried against terrain all the same, as
+    /// one right or down is, where the body lies. Otherwise terrain stops no such move.
+    /// </summary>
+    public bool TriedWhenStill { get; init; }
+
+    /// <summary>
+    /// For a move tried only where it ends that terrain stops: whether the body rests at the start of its pixel
+    /// whichever way it went, its part of a pixel dropped. Otherwise it rests at the far end of its pixel going right
+    /// or down.
+    /// </summary>
+    public bool RestsAtPixelStart { get; init; }
+
+    /// <summary>
+    /// Whose solids that stand as part of the room the move passes, beside the mover's own: a shot passes those of
+    /// whoever launched it. Nobody's, when null.
+    /// </summary>
+    public ICollisionOwner? PassesStandingOf { get; init; }
+
+    /// <summary>
     /// The pixels the mover's place is kept within, where something ties it (a tether): a move is stopped at the box's
     /// edge as by a wall, and says so (<see cref="MoveResult.StoppedByTether"/>). A mover already beyond it moves freely
     /// toward it and not at all from it. None for a move nothing ties.

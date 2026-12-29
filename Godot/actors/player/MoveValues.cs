@@ -1,6 +1,4 @@
-using Engine.Content;
 using Engine.Shared;
-using Godot;
 
 namespace Engine.Actors;
 
@@ -8,66 +6,41 @@ namespace Engine.Actors;
 /// How fast the player moves across while doing one thing in one medium: the speed gained each update while steered,
 /// the most speed that reaches, and the speed lost each update while slowing.
 /// </summary>
-[GlobalClass]
-public partial class MoveValues : Resource
+/// <param name="Gain">The speed gained each update while steering.</param>
+/// <param name="Top">The most speed steering reaches.</param>
+/// <param name="Loss">The speed lost each update while slowing: unsteered on the ground, and reversing.</param>
+public sealed record MoveValues(Pixels Gain, Pixels Top, Pixels Loss)
 {
-    /// <summary>The speed gained each update while steering, as a number of pixels.</summary>
-    [Export]
-    public double Acceleration { get; set; }
-
-    /// <summary>The most speed steering reaches.</summary>
-    [Export]
-    public double TopSpeed { get; set; }
-
-    /// <summary>The speed lost each update while slowing: unsteered on the ground, and reversing.</summary>
-    [Export]
-    public double Deceleration { get; set; }
-
-    /// <summary>The speed gained each update, exactly.</summary>
-    public Pixels Gain => Pixels.FromNumber(Acceleration);
-
-    /// <summary>The most speed steering reaches, exactly.</summary>
-    public Pixels Top => Pixels.FromNumber(TopSpeed);
-
-    /// <summary>The speed lost each update, exactly.</summary>
-    public Pixels Loss => Pixels.FromNumber(Deceleration);
-
-    /// <summary>
-    /// The speed gained each update travelling down sloped ground, and lost travelling up it, as a number of pixels;
-    /// nought for values a slope changes nothing of (<see cref="Engine.Values.MoveData.SlopeAcceleration"/>).
-    /// </summary>
-    [Export]
-    public double SlopeAcceleration { get; set; }
-
-    /// <summary>The most speed a slope's gain reaches; nought for the top speed.</summary>
-    [Export]
-    public double SlopeTopSpeed { get; set; }
-
-    /// <summary>Whether a slope changes the speed these values give.</summary>
-    public bool ChangesOnSlopes => SlopeAcceleration > 0;
-
-    /// <summary>The speed a slope gives or takes each update, exactly.</summary>
-    public Pixels SlopeGain => Pixels.FromNumber(SlopeAcceleration);
-
-    /// <summary>The most speed a slope's gain reaches, exactly.</summary>
-    public Pixels SlopeTop => Pixels.FromNumber(SlopeTopSpeed > 0 ? SlopeTopSpeed : TopSpeed);
-
-    /// <summary>Values like these in every number, their own.</summary>
-    public MoveValues Copied() => new()
-    {
-        Acceleration = Acceleration, TopSpeed = TopSpeed, Deceleration = Deceleration, SlopeAcceleration = SlopeAcceleration, SlopeTopSpeed = SlopeTopSpeed,
-    };
-
-    /// <summary>The values <paramref name="data"/> writes.</summary>
-    /// <param name="data">What a player's data file gives for one state of moving.</param>
+    /// <summary>The move values <paramref name="data"/> writes, each a number of pixels turned into an exact speed as it is read.</summary>
+    /// <param name="data">The numbers of a data file.</param>
     public static MoveValues From(Engine.Values.MoveData data)
     {
         ArgumentNullException.ThrowIfNull(data);
-        return new()
+        return Of(data.Acceleration, data.TopSpeed, data.Deceleration) with
         {
-            Acceleration = data.Acceleration, TopSpeed = data.TopSpeed, Deceleration = data.Deceleration,
-            SlopeAcceleration = data.SlopeAcceleration ?? 0, SlopeTopSpeed = data.SlopeTopSpeed ?? 0,
+            SlopeGain = Pixels.FromNumber(data.SlopeAcceleration ?? 0), SlopeLimit = Pixels.FromNumber(data.SlopeTopSpeed ?? 0),
         };
     }
 
+    /// <summary>The move values of three numbers of pixels.</summary>
+    /// <param name="acceleration">The speed gained each update while steering.</param>
+    /// <param name="topSpeed">The most speed steering reaches.</param>
+    /// <param name="deceleration">The speed lost each update while slowing.</param>
+    public static MoveValues Of(double acceleration, double topSpeed, double deceleration) =>
+        new(Pixels.FromNumber(acceleration), Pixels.FromNumber(topSpeed), Pixels.FromNumber(deceleration));
+
+    /// <summary>
+    /// The speed gained each update travelling down sloped ground, and lost travelling up it; nothing for values a
+    /// slope changes nothing of (<see cref="Engine.Values.MoveData.SlopeAcceleration"/>).
+    /// </summary>
+    public Pixels SlopeGain { get; init; }
+
+    /// <summary>The most speed a slope's gain reaches, as it is given; nothing for the top speed.</summary>
+    public Pixels SlopeLimit { get; init; }
+
+    /// <summary>Whether a slope changes the speed these values give.</summary>
+    public bool ChangesOnSlopes => SlopeGain > Pixels.Zero;
+
+    /// <summary>The most speed a slope's gain reaches.</summary>
+    public Pixels SlopeTop => SlopeLimit > Pixels.Zero ? SlopeLimit : Top;
 }

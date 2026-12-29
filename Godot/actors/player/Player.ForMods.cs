@@ -70,7 +70,7 @@ public abstract partial class Player
     protected virtual GameAction IntentNamed(string action)
     {
         var intent = new GameAction(action);
-        return Room.Session.Definition.Commands.Contains(intent)
+        return Room.Definition.Commands.Contains(intent)
             ? throw new ArgumentException($"\"{action}\" is a command of the game's control schemes, and no intent.", nameof(action))
             : intent;
     }

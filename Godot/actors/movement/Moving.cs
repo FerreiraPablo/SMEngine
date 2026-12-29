@@ -11,13 +11,13 @@ internal static class Moving
 {
     /// <summary>Moves <paramref name="mover"/> across by <paramref name="distance"/> and says what stopped it.</summary>
     public static MoveResult Across(IMoves mover, Pixels distance, MoveOptions? options) =>
-        mover.Room.Mover.MoveAcross(mover.MovingBody, distance, options ?? mover.Room.Session.Definition.EnemyMovesAcross);
+        mover.Room.Mover.MoveAcross(mover.MovingBody, distance, options ?? mover.Room.Definition.EnemyMovesAcross);
 
     /// <summary>Moves <paramref name="mover"/> down by <paramref name="distance"/>, up when less than nothing, and says what stopped it.</summary>
     public static MoveResult Down(IMoves mover, Pixels distance, MoveOptions? options) =>
-        mover.Room.Mover.MoveDown(mover.MovingBody, distance, options ?? mover.Room.Session.Definition.EnemyMoves);
+        mover.Room.Mover.MoveDown(mover.MovingBody, distance, options ?? mover.Room.Definition.EnemyMoves);
 
     /// <summary>Whether <paramref name="mover"/> stands on the room's blocks.</summary>
     public static bool OnGround(IMoves mover, MoveOptions? options) =>
-        mover.Room.Mover.IsOnGround(mover.MovingBody, options ?? mover.Room.Session.Definition.EnemyMoves);
+        mover.Room.Mover.IsOnGround(mover.MovingBody, options ?? mover.Room.Definition.EnemyMoves);
 }

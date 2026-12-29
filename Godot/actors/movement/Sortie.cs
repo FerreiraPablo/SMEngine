@@ -1,3 +1,4 @@
+using Engine.Actors.Components;
 using Engine.Shared;
 
 namespace Engine.Actors.Movement;
@@ -24,54 +25,72 @@ public sealed class Sortie
     /// <summary>How far past the view's edges it must be to count as gone, in pixels (<see cref="World.Room.IsInView(PixelPosition, int)"/>).</summary>
     public int GoneMargin { get; set; } = 16;
 
-    /// <summary>What it is doing.</summary>
-    public SortieStage Stage { get; private set; }
+    /// <summary>What it is doing; none until it is first launched or moved, while it is at home.</summary>
+    private StateMachine<IMoves>? _stage;
 
-    private PixelPosition _home;
+    /// <summary>What its move of this update is reported as.</summary>
+    private MoveReport _report;
+
+    /// <summary>Its stages, which are those of the one mover it moves.</summary>
+    /// <param name="mover">The mover.</param>
+    private StateMachine<IMoves> StageOf(IMoves mover) => _stage ??= new StateMachine<IMoves>(mover, new Home());
+
+    /// <summary>Whether it is at its home, waiting to be launched.</summary>
+    public bool IsHome => _stage is null || _stage.Current is Home;
+
+    /// <summary>Whether it is flying off.</summary>
+    public bool IsFlying => _stage?.Current is Flying;
 
     /// <summary>Sends <paramref name="mover"/> out from where it is, which is its home. One already out goes on as it was.</summary>
     public void Launch(IMoves mover)
     {
-        if (Stage != SortieStage.Home)
-            return;
-        _home = mover.Position;
-        Stage = SortieStage.Emerging;
+        StateMachine<IMoves> stage = StageOf(mover);
+        if (stage.Current is Home)
+            stage.ChangeTo(new Emerging(this, mover.Position));
     }
 
     /// <summary>Moves <paramref name="mover"/> for one update; being home again is reported as finished.</summary>
     public MoveReport Step(IMoves mover)
     {
-        switch (Stage)
-        {
-            case SortieStage.Home:
-                return MoveReport.Nothing;
-
-            case SortieStage.Emerging:
-                mover.Position += new PixelOffset(Pixels.Zero, EmergesDownward ? EmergeSpeed : -EmergeSpeed);
-                if (Math.Abs(mover.Position.Y.Whole - _home.Y.Whole) >= EmergeDistance)
-                    Stage = SortieStage.Flying;
-                return MoveReport.Nothing;
-
-            default:
-                mover.Position += new PixelOffset(mover.Facing.Toward(FlightSpeed), Pixels.Zero);
-                if (mover.Room.IsInView(mover.Position, GoneMargin))
-                    return MoveReport.Nothing;
-                mover.Position = _home;
-                Stage = SortieStage.Home;
-                return new MoveReport(false, false, false, false, true);
-        }
+        _report = MoveReport.Nothing;
+        StageOf(mover).Step();
+        return _report;
     }
-}
 
-/// <summary>What a <see cref="Sortie"/> is doing.</summary>
-public enum SortieStage
-{
     /// <summary>At home, waiting to be launched.</summary>
-    Home,
+    private sealed class Home : State<IMoves>
+    {
+        /// <inheritdoc/>
+        public override State<IMoves> Step(IMoves owner) => this;
+    }
 
     /// <summary>Coming out of its home.</summary>
-    Emerging,
+    /// <param name="sortie">The sortie, whose settings it comes out by.</param>
+    /// <param name="home">Where its home is.</param>
+    private sealed class Emerging(Sortie sortie, PixelPosition home) : State<IMoves>
+    {
+        /// <inheritdoc/>
+        public override State<IMoves> Step(IMoves owner)
+        {
+            owner.Position += new PixelOffset(Pixels.Zero, sortie.EmergesDownward ? sortie.EmergeSpeed : -sortie.EmergeSpeed);
+            return Math.Abs(owner.Position.Y.Whole - home.Y.Whole) >= sortie.EmergeDistance ? new Flying(sortie, home) : this;
+        }
+    }
 
-    /// <summary>Flying off.</summary>
-    Flying,
+    /// <summary>Flying off, until it has left the view and is put back at its home.</summary>
+    /// <param name="sortie">The sortie, whose settings it flies by.</param>
+    /// <param name="home">Where its home is.</param>
+    private sealed class Flying(Sortie sortie, PixelPosition home) : State<IMoves>
+    {
+        /// <inheritdoc/>
+        public override State<IMoves> Step(IMoves owner)
+        {
+            owner.Position += new PixelOffset(owner.Facing.Toward(sortie.FlightSpeed), Pixels.Zero);
+            if (owner.Room.IsInView(owner.Position, sortie.GoneMargin))
+                return this;
+            owner.Position = home;
+            sortie._report = new MoveReport(false, false, false, false, true);
+            return new Home();
+        }
+    }
 }

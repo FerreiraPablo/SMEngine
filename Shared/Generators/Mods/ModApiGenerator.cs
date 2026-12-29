@@ -1181,6 +1181,18 @@ public sealed partial class ModApiGenerator : IIncrementalGenerator
             return One(string.Join(" | ", words), $"one of {string.Join(", ", words)}", value => $"global::Engine.Mods.ModValues.Word({value})", from => $"global::Engine.Mods.ModValues.Choice<{Name(type)}>({from})");
         }
 
+        // A state machine is read by code as the name of the state it is in, as its words are written, and is not set:
+        // a state is made with its own data, by the thing whose state it is.
+        if (type is INamedTypeSymbol { Name: "StateMachine", IsGenericType: true } machine
+            && machine.ContainingNamespace.ToDisplayString() == "Engine.Actors.Components")
+        {
+            bool unmade = type.NullableAnnotation == NullableAnnotation.Annotated;
+            const string named = "global::Engine.Mods.ModValues.StateWord";
+            return new Crossing([("", "string", "the name of the state it is in")],
+                value => [unmade ? $"{value} is null ? global::Engine.Scripting.ModValue.Nil : {named}({value}.Name)" : $"{named}({value}.Name)"],
+                null, unmade);
+        }
+
         // A record crosses as a table of its fields (#5242); one that holds a thing code knows by its handle is only given to
         // code, through what that code knows of things.
         if (Mark(type, RecordAttribute) is not null && type is INamedTypeSymbol record)

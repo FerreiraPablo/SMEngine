@@ -185,9 +185,12 @@ public abstract partial class GameDefinition : Resource
 
     /// <summary>
     /// The parts of this game's own that a look's shader may take in, by name, beside the engine's (<see cref="Looks.LookPieces"/>): the
-    /// text of each, which may take in the engine's and others of the game's.
+    /// text of each, which may take in the engine's and others of the game's. Plainly none.
     /// </summary>
-    public abstract IReadOnlyDictionary<string, string> LookPieces { get; }
+    public virtual IReadOnlyDictionary<string, string> LookPieces => NoLookPieces;
+
+    /// <summary>The parts of a game that offers none of its own.</summary>
+    private static readonly IReadOnlyDictionary<string, string> NoLookPieces = new Dictionary<string, string>(StringComparer.Ordinal);
 
     /// <summary>Every part a look's shader of this game may take in: the engine's and this game's, put together once.</summary>
     /// <exception cref="ContentException">This game offers a part by the name of one of the engine's.</exception>
@@ -477,13 +480,23 @@ public abstract partial class GameDefinition : Resource
 
     /// <summary>
     /// Whether the display is as the condition named <paramref name="condition"/> asks, as the player has it now: what a look
-    /// is shown by (#5311), of the game's own names for what the player chooses of the display (its lighting, its effects in
-    /// depth, its motion, its HUD).
+    /// is shown by (#5311). Plainly the conditions every game has (<see cref="Looks.DisplayConditions"/>: its lighting, its
+    /// effects in depth, SOFT FLASHES); a game answers those of its own names (its motion, its HUD) and leaves the rest to this.
     /// </summary>
     /// <param name="session">The session shown, whose configuration holds the player's choices.</param>
-    /// <param name="condition">The condition, by the game's name for it.</param>
+    /// <param name="condition">The condition, by its name.</param>
     /// <exception cref="ArgumentException">The game has no such condition.</exception>
-    public abstract bool DisplayShows(GameSession session, string condition);
+    public virtual bool DisplayShows(GameSession session, string condition)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return condition switch
+        {
+            Looks.DisplayConditions.Lighting => session.Light.Shows(World.Look.Lighting),
+            Looks.DisplayConditions.Effects3D => session.Light.Shows(World.Look.InDepth),
+            Looks.DisplayConditions.SoftFlashes => new Settings.StandardSettings(session.Configuration).SoftFlashes,
+            _ => throw new ArgumentException($"\"{condition}\" is no condition of the display a look may ask of."),
+        };
+    }
 
     /// <summary>
     /// Whether play is held to the game's own now: the mods that change play are not laid over the assets while it is
@@ -870,8 +883,11 @@ public abstract partial class GameDefinition : Resource
     /// <exception cref="ModException">The game has no screen that tells of a mod's failure.</exception>
     public virtual GameMode CreateModFailureMode(ModFailure failure) => throw new ModException(failure);
 
-    /// <summary>Makes the session-long services this game adds, one of each.</summary>
-    public virtual IReadOnlyList<ISessionService> CreateServices() => [];
+    /// <summary>Adds the session-long services of this game's to a session being made, one of each, in the order they are stepped in.</summary>
+    /// <param name="services">The session's services, the engine's own in it already.</param>
+    public virtual void AddServices(SessionServices services)
+    {
+    }
 
     /// <summary>Makes the session's player.</summary>
     /// <exception cref="InvalidOperationException">No player scene is set, or its root is not a player.</exception>

@@ -12,7 +12,7 @@ namespace Engine.Core;
 /// the mode that follows the player's death. A game says what is stopped while the rest runs by overriding
 /// <see cref="WhatIsStopped"/>.
 /// </summary>
-public partial class PlayingMode : GameMode, IRoomPlay
+public partial class PlayingMode : GameMode, IRoomPlay, IStepsBeneath
 {
     /// <summary>The file of the room play starts in, by its path in the assets tree.</summary>
     private readonly string _firstRoom;
@@ -80,6 +80,7 @@ public partial class PlayingMode : GameMode, IRoomPlay
         _hud = Session.Definition.CreateHud();
         if (_hud is not null)
         {
+            Session.Hand(_hud);
             _hud.ShowsControls = PlayerPlays;
             AddChild(_hud);
             _hud.Present(Session);
@@ -226,7 +227,7 @@ public partial class PlayingMode : GameMode, IRoomPlay
     /// <param name="room">The room being played, its view having just followed the player.</param>
     void IRoomPlay.AfterView(Room room)
     {
-        foreach (ISessionService service in Session.Services)
+        foreach (ISessionService service in Session.Services.All)
             service.Step(Session);
     }
 
@@ -238,7 +239,7 @@ public partial class PlayingMode : GameMode, IRoomPlay
     /// <param name="room">The room being played, about to settle the player's energy.</param>
     (bool MayDie, bool MayBeSaved) IRoomPlay.EmptyEnergyTerms(Room room)
     {
-        _leadsElsewhere = (_terms.ServicesMayTakeOver && Session.Services.Any(service => service.WantsToTakeOver)) || PauseIsAsked();
+        _leadsElsewhere = (_terms.ServicesMayTakeOver && Session.Services.All.Any(service => service.WantsToTakeOver)) || PauseIsAsked();
         return (_terms.PlayerMayDie && !_leadsElsewhere, _terms.PlayerMayBeSaved);
     }
 
@@ -324,7 +325,7 @@ public partial class PlayingMode : GameMode, IRoomPlay
     }
 
     /// <summary>While a message covers play, the room's update opens when the message says so: its liquid, its sequences' and its projectiles' openings, and nothing of the session's.</summary>
-    public override void StepBeneath() => Room.OpenUpdate(movesLiquid: true, opensProjectiles: true, opensSession: false);
+    public void StepBeneath() => Room.OpenUpdate(movesLiquid: true, opensProjectiles: true, opensSession: false);
 
     /// <summary>The message box for the next question or message waiting, or null when none is.</summary>
     /// <param name="input">The input of this update, against which a question takes a press as new.</param>
@@ -389,7 +390,7 @@ public partial class PlayingMode : GameMode, IRoomPlay
         bool saved = Room.EnergySettled == EmptyEnergy.Saved;
         if (_terms.ServicesMayTakeOver && !saved)
         {
-            foreach (ISessionService service in Session.Services)
+            foreach (ISessionService service in Session.Services.All)
             {
                 if (service.WantsToTakeOver && service.TakesOver(this) is { } mode)
                     return mode;

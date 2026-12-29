@@ -3,9 +3,9 @@ using Engine.Looks;
 namespace Engine.World.Effects;
 
 /// <summary>
-/// The parts of the game's liquids drawn in depth that a look's shader may take in beside the engine's own (<see cref="LookPieces"/>), by
-/// name in a line such as <c>#include "look:water_body"</c>: the very code the game's own shaders are made of, each with the parts it needs
-/// before it. A mod that draws a liquid in the game's place, as one whose surface moves, draws it by these as the game does.
+/// The parts of the liquids drawn in depth that a look's shader may take in, among the engine's own (<see cref="LookPieces.All"/>), by
+/// name in a line such as <c>#include "look:water_body"</c>: the very code the engine's own shaders of them are made of, each with the parts
+/// it needs before it. A mod that draws a liquid in the engine's place, as one whose surface moves, draws it by these as the engine does.
 /// </summary>
 internal static class LiquidParts
 {

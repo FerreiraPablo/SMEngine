@@ -71,17 +71,14 @@ public partial class Hazard : RoomObject, Engine.Looks.IDrawnByLook
     /// <summary>The region its timeline last said it covers, from where it stands; null until it says, while it covers its own size.</summary>
     private PixelRect? _reach;
 
-    /// <summary>Whether it covers nothing now, as its timeline said or as it is still out of sight.</summary>
+    /// <summary>Whether its timeline last said it covers nothing.</summary>
     private bool _safe;
 
-    /// <summary>Whether it has yet to come into sight, and how many more of its turns it stays out for.</summary>
-    private bool _waiting;
+    /// <summary>Whether it is out of sight still or in sight; none before it is in a room.</summary>
+    private Engine.Actors.Components.StateMachine<Hazard>? _stage;
 
-    /// <summary>How many more of its turns it stays out of sight, while it is waiting.</summary>
-    private int _startsIn;
-
-    /// <summary>The region of the room the hazard covers; empty while it covers nothing.</summary>
-    public virtual PixelRect Area => _safe
+    /// <summary>The region of the room the hazard covers; empty while it covers nothing, as its timeline said or as it is still out of sight.</summary>
+    public virtual PixelRect Area => _safe || _stage?.Current is OutOfSight
         ? new PixelRect(Position.X.Whole, Position.Y.Whole, 0, 0)
         : _reach is { } reach
             ? reach.MovedBy(Position.X.Whole, Position.Y.Whole)
@@ -97,35 +94,55 @@ public partial class Hazard : RoomObject, Engine.Looks.IDrawnByLook
     /// <inheritdoc/>
     protected override void OnEnterRoom()
     {
-        (_reach, _safe, _waiting, _startsIn) = (null, false, false, 0);
+        (_reach, _safe) = (null, false);
         if (StartsWithinUpdates > 0)
         {
             // Until its wait is over it shows nothing and covers nothing.
-            _startsIn = Room.Session.Random.Draw().Below(StartsWithinUpdates) + 1;
-            (_safe, _waiting) = (true, true);
+            _stage = new Engine.Actors.Components.StateMachine<Hazard>(this, new OutOfSight(Room.Random.Draw().Below(StartsWithinUpdates) + 1));
             ShowNoLook();
             foreach (ActorVisual visual in EntityNode.ChildrenOf<ActorVisual>(this))
                 visual.Show("");
             return;
         }
 
+        _stage = new Engine.Actors.Components.StateMachine<Hazard>(this, new InSight());
         ShowAtRest();
     }
 
     /// <inheritdoc/>
-    protected override void OnStep()
-    {
-        // Its touch is tried first, with the region the update before left it.
-        Touch();
-        if (_waiting)
-        {
-            if (_startsIn-- > 0)
-                return;
-            (_waiting, _safe) = (false, false);
-            ShowAtRest();
-        }
+    protected override void OnStep() => _stage?.Step();
 
-        StepLook();
+    /// <summary>Out of sight and covering nothing, for a count of its turns; it is there on the turn after the last.</summary>
+    /// <param name="turns">How many of its turns it stays out for.</param>
+    private sealed class OutOfSight(int turns) : Engine.Actors.Components.State<Hazard>
+    {
+        /// <summary>How many more of its turns it stays out for.</summary>
+        private int _left = turns;
+
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<Hazard> Step(Hazard owner)
+        {
+            // Its touch is tried first, with the region the update before left it: none, here.
+            owner.Touch();
+            if (_left-- > 0)
+                return this;
+            owner.ShowAtRest();
+            owner.StepLook();
+            return new InSight();
+        }
+    }
+
+    /// <summary>In sight: it hits the player in the region it covers and plays its timeline.</summary>
+    private sealed class InSight : Engine.Actors.Components.State<Hazard>
+    {
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<Hazard> Step(Hazard owner)
+        {
+            // Its touch is tried first, with the region the update before left it.
+            owner.Touch();
+            owner.StepLook();
+            return this;
+        }
     }
 
     /// <summary>
@@ -150,14 +167,20 @@ public partial class Hazard : RoomObject, Engine.Looks.IDrawnByLook
     protected virtual void StepLook()
     {
         foreach (string cue in StepShownLook())
-        {
-            if (cue == "safe")
-                _safe = true;
-            else if (cue.StartsWith("area:", StringComparison.Ordinal))
-                (_reach, _safe) = (ReachOf(cue), false);
-            else
-                throw new InvalidOperationException($"The hazard \"{Name}\" shows a timeline with the cue \"{cue}\", which it does not know.");
-        }
+            ActOn(cue);
+    }
+
+    /// <summary>Acts on a cue its timeline has reached: "safe", or the region it covers from now on.</summary>
+    /// <param name="cue">The cue.</param>
+    /// <exception cref="InvalidOperationException">It is a cue the hazard does not know.</exception>
+    protected virtual void ActOn(string cue)
+    {
+        if (cue == "safe")
+            _safe = true;
+        else if (cue.StartsWith("area:", StringComparison.Ordinal))
+            (_reach, _safe) = (ReachOf(cue), false);
+        else
+            throw new InvalidOperationException($"The hazard \"{Name}\" shows a timeline with the cue \"{cue}\", which it does not know.");
     }
 
     /// <summary>Reads the region an "area:" cue names.</summary>

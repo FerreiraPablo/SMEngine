@@ -333,7 +333,7 @@ public sealed class Weapons
 
         string sound = weapon.SoundFor(player.Inventory, charged);
         if (sound.Length > 0)
-            player.Room.Session.Sounds.Request(sound, channel: "weapons");
+            player.Room.Sounds.Request(sound, channel: "weapons");
         _cooldown = Countdown.Of(weapon.CooldownFor(player.Inventory, charged));
         Firings = (Firings.Count + 1, weapon.Name);
         player.OnFired(weapon, launched);

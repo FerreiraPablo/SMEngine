@@ -14,13 +14,10 @@ namespace Engine.World;
 /// more than a multiple of four shows far, near, near, far, far; one with no length begins from the far side, or
 /// goes on from where its length had it. It changes nothing in play but what asks whether the room shakes.
 /// </summary>
-public partial class Earthquake : RoomEffect
+public partial class Earthquake : RoomEffect, IStepsAsUpdateEnds, IThrowsRoom
 {
     /// <summary>How many updates the two sides take in turn, two each.</summary>
     private const int Sides = 4;
-
-    /// <summary>A shake is stepped once all that may start it has run: the room is thrown on the update it is asked to shake.</summary>
-    protected internal override bool StepsAsUpdateEnds => true;
 
     /// <summary>How far the view is offset, in pixels, by the shake last asked for.</summary>
     public int Strength { get; private set; }
@@ -160,8 +157,9 @@ public partial class Earthquake : RoomEffect
         _endless = false;
     }
 
-    /// <inheritdoc/>
-    protected override void OnStep(Room room)
+    /// <summary>A shake is stepped once all that may start it has run: the room is thrown on the update it is asked to shake.</summary>
+    /// <param name="room">The room it shakes.</param>
+    public void StepAsUpdateEnds(Room room)
     {
         if (_left.IsOver)
         {

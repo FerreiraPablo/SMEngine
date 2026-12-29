@@ -19,7 +19,7 @@ namespace Engine.World.Objects;
 /// lit (<c>LitAsOneBody</c> on its visual, a <c>BlocksLight</c> beside it) and how it is turned are its scene's to say.
 /// </remarks>
 [ModOverridable]
-public partial class Fixture : RoomObject, ISetInRock
+public partial class Fixture : RoomObject, ISetInRock, IRecolouredWithRoom
 {
     /// <summary>The timeline of its data file that it shows.</summary>
     [Export]
@@ -54,6 +54,9 @@ public partial class Fixture : RoomObject, ISetInRock
 
     /// <inheritdoc/>
     protected override void OnStep() => StepLookWithNoCues();
+
+    /// <summary>Every part of it that shows colours, which change with the room's.</summary>
+    public virtual IEnumerable<Ui.IRecoloured> RecolouredParts => FindChildren("*", owned: false).OfType<Ui.IRecoloured>();
 
     /// <inheritdoc/>
     public override void _Process(double delta) => ShowWhereTheLayoutSays();

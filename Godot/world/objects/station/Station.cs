@@ -206,26 +206,17 @@ public partial class Station : RoomObject, IShowsWork
     [Export]
     public virtual int RestUpdates { get; set; }
 
-    /// <summary>The updates of its work still to come, while it is busy.</summary>
-    private Countdown _working = Countdown.Over;
-
     /// <summary>The updates left before the sound of its finishing is asked for; over when none is waiting.</summary>
     private Countdown _doneSoundWait = Countdown.Over;
 
     /// <summary>The updates left before it takes anyone again.</summary>
     private Countdown _resting = Countdown.Over;
 
-    /// <summary>The updates left before it pauses the game, its message not shown; over when it is not to.</summary>
-    private Countdown _pauseWait = Countdown.Over;
-
     /// <summary>Whether its work was finished on its last update.</summary>
     private bool _finished;
 
-    /// <summary>Whether it is at work, from its work's beginning until it has finished or been left.</summary>
-    private bool _busy;
-
-    /// <summary>Whether its question has been asked for and not yet answered.</summary>
-    private bool _asking;
+    /// <summary>What it is doing: waiting to take someone, before its question, asking, at work, or about to pause the game; none before it is in a room.</summary>
+    private Engine.Actors.Components.StateMachine<Station>? _stage;
 
     /// <summary>
     /// Whether one stood in has been used or refused since the room was set up, or the room was entered in it, so that it takes
@@ -237,12 +228,6 @@ public partial class Station : RoomObject, IShowsWork
     /// Whether the player left a save made unasked and is still to step out of the station before it takes them again.
     /// </summary>
     private bool _toStepOut;
-
-    /// <summary>What it does with the player it holds before it asks, while that goes on; null when nothing does.</summary>
-    private IStationPrelude? _prelude;
-
-    /// <summary>The effect its work leaves, kept from the update it took the player on through its prelude.</summary>
-    private string _effect = "";
 
     /// <summary>
     /// Whether one who stands in it stood plainly in it on the update before: one that takes on the update after
@@ -256,20 +241,6 @@ public partial class Station : RoomObject, IShowsWork
     /// </summary>
     private Facing? _heldAt;
     /// <summary>
-    /// Whether the work under way saves as it ends, unasked, and may be left before then with nothing saved.
-    /// </summary>
-    private bool _unasked;
-
-    /// <summary>Whether that the work under way is done is told in a notice play goes on under.</summary>
-    private bool _tellsInNotice;
-
-    /// <summary>How many updates the work last begun lasts in all, which how far along it is is told by (<see cref="WorkDone"/>).</summary>
-    private int _workLength = 1;
-
-    /// <summary>The effect the work last begun left, put away where the work is cut short; it may have played out already. Null for none.</summary>
-    private Effect? _workingEffect;
-
-    /// <summary>
     /// Where a save's notice may still be up: whether the player has stepped out of the station since; null where
     /// no such notice is.
     /// </summary>
@@ -279,7 +250,7 @@ public partial class Station : RoomObject, IShowsWork
     private bool _beforeFirstUpdate;
 
     /// <summary>How much of its work it has done, from 0 to 1; none while it is not working.</summary>
-    public virtual float? WorkDone => _finished ? 1 : _busy ? 1 - _working.Remaining / (float)_workLength : null;
+    public virtual float? WorkDone => _finished ? 1 : _stage?.Current is Working working ? 1 - working.Remaining / (float)working.Length : null;
 
     /// <summary>The region of the room the station covers.</summary>
     public virtual PixelRect Area => new(Position.X.Whole, Position.Y.Whole, Size.X, Size.Y);
@@ -287,10 +258,10 @@ public partial class Station : RoomObject, IShowsWork
     /// <inheritdoc/>
     protected override void OnEnterRoom()
     {
-        (_busy, _asking, _finished, _prelude, _unasked, _workingEffect) = (false, false, false, null, false, null);
-        _tellsInNotice = false;
+        _stage = new Engine.Actors.Components.StateMachine<Station>(this, new Idle());
+        _finished = false;
         (_noticeUp, _toStepOut) = (null, false);
-        (_doneSoundWait, _resting, _pauseWait) = (Countdown.Over, Countdown.Over, Countdown.Over);
+        (_doneSoundWait, _resting) = (Countdown.Over, Countdown.Over);
         // A game that resumes at a station begins with the player standing in it.
         _usedThisVisit = HowUsed == Use.StandingIn && Room.Entry is { } entry && entry.EntryPoint == (ResumesAt.Length > 0 ? ResumesAt : Name);
         if (HowUsed == Use.RunningAgainst)
@@ -325,146 +296,212 @@ public partial class Station : RoomObject, IShowsWork
         }
 
         _resting = _resting.Stepped();
-        bool resting = _resting.IsRunning;
-        // A question still up is answered as it hands back, not here.
-        if (_asking)
-            return;
+        _stage?.Step();
+    }
 
-        if (_pauseWait.IsRunning)
+    /// <summary>
+    /// It holds no one at work: it waits for someone it has something to do for to stand in it or run against it, and
+    /// takes them.
+    /// </summary>
+    private sealed class Idle : Engine.Actors.Components.State<Station>
+    {
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<Station> Step(Station owner)
         {
-            _pauseWait = _pauseWait.Stepped();
-            if (_pauseWait.IsOver)
-                Room.Session.RequestPause(Engine.Core.PauseAsker.Room, whenOver: player.Release);
-            return;
-        }
+            Room room = owner.Room;
+            Player player = room.Player;
 
-        // What it does with the player before it asks goes on until it is done, and then it asks.
-        if (_prelude is { } prelude)
-        {
-            if (!prelude.Continues())
+            // One who steps out of a station whose notice is up and back in has it put away.
+            if (owner._noticeUp is { } left)
             {
-                _prelude = null;
-                AskOrBegin(_effect, held: true);
+                bool inside = owner.Area.Contains(player.Position.X.Whole, player.Position.Y.Whole);
+                if (left && inside)
+                    room.DismissNotice(owner.DoneMessage);
+                owner._noticeUp = left && inside ? null : left || !inside;
             }
 
-            return;
+            // One who left a save made unasked at a station run against has stepped out once no longer against it.
+            if (owner.HowUsed == Use.RunningAgainst)
+                owner._toStepOut &= owner.Beside(player);
+            // Until it is back at rest it takes no one.
+            if (owner._resting.IsRunning || !owner.CanBeUsed(player))
+                return this;
+            string effect;
+            if (owner.HowUsed == Use.StandingIn)
+            {
+                // Only one who stands plainly is taken: not settling from a landing, and aiming straight ahead as they
+                // moved, as a station that is a block their movement reaches in the pose they had then. It takes them on
+                // that update, or on the update after where it answers the touch of its floor on its next turn.
+                bool stoodBefore = owner._stoodInLastUpdate;
+                bool inside = owner.Area.Contains(player.Position.X.Whole, player.Position.Y.Whole);
+                // One who jumped out of a save is out only once they stand outside it, not while the jump carries them over it.
+                owner._toStepOut &= inside || !player.IsOnGround;
+                owner._stoodInLastUpdate = !owner._usedThisVisit && !owner._toStepOut && player.State is StandingState { IsSettling: false }
+                    && player.AimAsUpdateBegan == Aim.Forward && inside;
+                if (!(owner.TakesOnUpdateAfter ? stoodBefore : owner._stoodInLastUpdate) || owner._usedThisVisit)
+                    return this;
+                owner._stoodInLastUpdate = false;
+                effect = owner.WorkingEffect;
+            }
+            else
+            {
+                // One that asks nothing first took hold of the player as their run met it (OnMeetPlayer).
+                Facing? met = owner.Asks ? owner.SideRunAgainst(player) : owner._heldAt;
+                owner._heldAt = null;
+                if (met is not { } side)
+                    return this;
+                effect = side == Facing.Right && owner.WorkingEffectOnRight.Length > 0 ? owner.WorkingEffectOnRight : owner.WorkingEffect;
+            }
+
+            Engine.Actors.Components.StateMachine<Station> stage = owner._stage!;
+            if (owner.Asks || owner.SkipsQuestion)
+            {
+                // One that does something with the player before it asks takes hold of them first, and plays its first
+                // update of it on the update it took them; it asks on the update it is done.
+                if (owner.HowUsed == Use.StandingIn && owner.PreludeFor(player) is { } first)
+                {
+                    owner.Hold(player);
+                    if (first.Continues())
+                        return new BeforeAsking(first, effect);
+                    owner.AskOrBegin(effect, held: true);
+                    return stage.Current;
+                }
+
+                // One run against that asks nothing took hold of the player as their run met it.
+                owner.AskOrBegin(effect, held: !owner.Asks && owner.HowUsed == Use.RunningAgainst);
+                return stage.Current;
+            }
+
+            if (owner.HowUsed == Use.StandingIn)
+                owner.Hold(player);
+            owner.BeginWork(effect);
+            return stage.Current;
+        }
+    }
+
+    /// <summary>What it does with the player it holds before it asks goes on until it is done, and then it asks.</summary>
+    /// <param name="prelude">What it does with them.</param>
+    /// <param name="effect">The effect its work leaves, kept from the update it took the player on.</param>
+    private sealed class BeforeAsking(IStationPrelude prelude, string effect) : Engine.Actors.Components.State<Station>
+    {
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<Station> Step(Station owner)
+        {
+            if (prelude.Continues())
+                return this;
+            owner.AskOrBegin(effect, held: true);
+            return owner._stage!.Current;
+        }
+    }
+
+    /// <summary>Its question has been asked for and not yet answered: it is answered as it hands back, not on a turn of the station's.</summary>
+    private sealed class Asking : Engine.Actors.Components.State<Station>
+    {
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<Station> Step(Station owner) => this;
+    }
+
+    /// <summary>At work, from its work's beginning until it has finished or been left.</summary>
+    /// <param name="length">How many updates the work lasts in all.</param>
+    /// <param name="unasked">Whether it saves as it ends, unasked, and may be left before then with nothing saved.</param>
+    /// <param name="tellsInNotice">Whether that it is done is told in a notice play goes on under.</param>
+    /// <param name="effect">The effect it left, put away where the work is cut short; it may have played out already. Null for none.</param>
+    private sealed class Working(int length, bool unasked, bool tellsInNotice, Effect? effect) : Engine.Actors.Components.State<Station>
+    {
+        /// <summary>The updates of its work still to come.</summary>
+        private Countdown _working = Countdown.Of(length);
+
+        /// <summary>How many updates the work lasts in all, which how far along it is is told by (<see cref="WorkDone"/>).</summary>
+        public int Length => length;
+
+        /// <summary>The updates of its work still to come.</summary>
+        public int Remaining => _working.Remaining;
+
+        /// <summary>Whether it saves as it ends, unasked.</summary>
+        public bool Unasked => unasked;
+
+        /// <summary>The effect it left and has not put away; null for none.</summary>
+        public Effect? Effect { get; private set; } = effect;
+
+        /// <summary>Gives up the effect it left, for whoever puts it away.</summary>
+        /// <returns>The effect; null for none.</returns>
+        public Effect? TakeEffect()
+        {
+            Effect? left = Effect;
+            Effect = null;
+            return left;
         }
 
-        if (_busy)
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<Station> Step(Station owner)
         {
-            if (_unasked && LeavesUnaskedSave(player))
+            Room room = owner.Room;
+            Player player = room.Player;
+            if (unasked && owner.LeavesUnaskedSave(player))
             {
                 // Nothing is saved: the station stops as it was, and takes the player again once they have stepped out
                 // and back in.
-                (_busy, _toStepOut) = (false, true);
-                CutWorkShort();
-                ShowAtRest();
+                owner._toStepOut = true;
+                owner.CutWorkShort();
+                owner.ShowAtRest();
                 if (player.State is UsingStationState)
                     player.Release();
-                return;
+                return new Idle();
             }
 
             _working = _working.Stepped();
             if (_working.IsRunning)
-                return;
-            (_busy, _finished, _usedThisVisit) = (false, true, true);
-            if (_workLength < WorkUpdates)
-                CutWorkShort();
-            Finish(player);
-            ShowAtRest();
-            if (DoneSoundAfter > 0)
-                _doneSoundWait = Countdown.Of(DoneSoundAfter);
+                return this;
+            (owner._finished, owner._usedThisVisit) = (true, true);
+            if (length < owner.WorkUpdates)
+                owner.CutWorkShort();
+            owner.Finish(player);
+            owner.ShowAtRest();
+            // The sound of its finishing comes a set time after it, and until it is back at rest it takes no one.
+            if (owner.DoneSoundAfter > 0)
+                owner._doneSoundWait = Countdown.Of(owner.DoneSoundAfter);
             else
-                Sound(DoneSound);
-            _resting = Countdown.Of(RestUpdates);
-            bool told = DoneMessage.Length > 0 && Room.Session.Definition.ShowsDoneMessage(Room.Session, DoneMessage);
+                owner.Sound(owner.DoneSound);
+            owner._resting = Countdown.Of(owner.RestUpdates);
+            bool told = owner.DoneMessage.Length > 0 && room.Definition.ShowsDoneMessage(room.Session, owner.DoneMessage);
             // A save may say so in a notice play goes on under, not a message the player must dismiss.
-            if (told && _tellsInNotice)
+            if (told && tellsInNotice)
             {
-                Room.Session.RequestNotice(DoneMessage);
-                _noticeUp = false;
+                room.RequestNotice(owner.DoneMessage);
+                owner._noticeUp = false;
             }
             else if (told)
-                Room.Session.RequestMessage(DoneMessage, holdUpdates: MessageHoldUpdates);
-            // A station that pauses the game keeps hold of the player through the pause, and lets them go as it ends.
-            // One a pause has let go of meanwhile is not taken from what they now do.
-            if (PausesAfter && !told && PauseWaitUpdates > 0)
-                _pauseWait = Countdown.Of(PauseWaitUpdates);
-            else if (PausesAfter)
-                Room.Session.RequestPause(Engine.Core.PauseAsker.Room, whenOver: player.Release);
-            else if (player.State is UsingStationState)
-                player.Release();
-            return;
-        }
-
-        // One who steps out of a station whose notice is up and back in has it put away.
-        if (_noticeUp is { } left)
-        {
-            bool inside = Area.Contains(player.Position.X.Whole, player.Position.Y.Whole);
-            if (left && inside)
-                Room.Session.DismissNotice(DoneMessage);
-            _noticeUp = left && inside ? null : left || !inside;
-        }
-
-        // One who left a save made unasked at a station run against has stepped out once no longer against it.
-        if (HowUsed == Use.RunningAgainst)
-            _toStepOut &= Beside(player);
-
-        if (resting || !CanBeUsed(player))
-            return;
-        string effect;
-        if (HowUsed == Use.StandingIn)
-        {
-            // Only one who stands plainly is taken: not settling from a landing, and aiming straight ahead as they
-            // moved, as a station that is a block their movement reaches in the pose they had then. It takes them on
-            // that update, or on the update after where it answers the touch of its floor on its next turn.
-            bool stoodBefore = _stoodInLastUpdate;
-            bool inside = Area.Contains(player.Position.X.Whole, player.Position.Y.Whole);
-            // One who jumped out of a save is out only once they stand outside it, not while the jump carries them over it.
-            _toStepOut &= inside || !player.IsOnGround;
-            _stoodInLastUpdate = !_usedThisVisit && !_toStepOut && player.State is StandingState { IsSettling: false } && player.AimAsUpdateBegan == Aim.Forward
-                && inside;
-            if (!(TakesOnUpdateAfter ? stoodBefore : _stoodInLastUpdate) || _usedThisVisit)
-                return;
-            _stoodInLastUpdate = false;
-
-            effect = WorkingEffect;
-        }
-        else
-        {
-            // One that asks nothing first took hold of the player as their run met it (OnMeetPlayer).
-            Facing? met = Asks ? SideRunAgainst(player) : _heldAt;
-            _heldAt = null;
-            if (met is not { } side)
-                return;
-            effect = side == Facing.Right && WorkingEffectOnRight.Length > 0 ? WorkingEffectOnRight : WorkingEffect;
-        }
-
-        if (Asks || SkipsQuestion)
-        {
-            // One that does something with the player before it asks takes hold of them first, and plays its first
-            // update of it on the update it took them; it asks on the update it is done.
-            if (HowUsed == Use.StandingIn && PreludeFor(player) is { } first)
             {
-                Hold(player);
-                if (first.Continues())
-                {
-                    (_prelude, _effect) = (first, effect);
-                    return;
-                }
-
-                AskOrBegin(effect, held: true);
-                return;
+                room.RequestMessage(owner.DoneMessage, holdUpdates: owner.MessageHoldUpdates);
             }
 
-            // One run against that asks nothing took hold of the player as their run met it.
-            AskOrBegin(effect, held: !Asks && HowUsed == Use.RunningAgainst);
-            return;
+            // A station that pauses the game keeps hold of the player through the pause, and lets them go as it ends.
+            // One a pause has let go of meanwhile is not taken from what they now do.
+            if (owner.PausesAfter && !told && owner.PauseWaitUpdates > 0)
+                return new BeforePausing(owner.PauseWaitUpdates);
+            if (owner.PausesAfter)
+                room.RequestPause(Engine.Core.PauseAsker.Room, whenOver: player.Release);
+            else if (player.State is UsingStationState)
+                player.Release();
+            return new Idle();
         }
+    }
 
-        if (HowUsed == Use.StandingIn)
-            Hold(player);
-        BeginWork(effect);
+    /// <summary>Its work is done, its message not shown, and it waits before it pauses the game.</summary>
+    /// <param name="updates">How many updates it waits.</param>
+    private sealed class BeforePausing(int updates) : Engine.Actors.Components.State<Station>
+    {
+        private Countdown _wait = Countdown.Of(updates);
+
+        /// <inheritdoc/>
+        public override Engine.Actors.Components.State<Station> Step(Station owner)
+        {
+            _wait = _wait.Stepped();
+            if (!_wait.IsOver)
+                return this;
+            owner.Room.RequestPause(Engine.Core.PauseAsker.Room, whenOver: owner.Room.Player.Release);
+            return new Idle();
+        }
     }
 
     /// <summary>
@@ -491,7 +528,7 @@ public partial class Station : RoomObject, IShowsWork
     /// </summary>
     /// <param name="ease">One way a save may be eased, as that it is made without its question.</param>
     /// <returns>True where it does.</returns>
-    protected virtual bool Eases(SaveEase ease) => Kind == Does.Saves && Room.Session.Definition.SaveEaseOf(Room.Session).HasFlag(ease);
+    protected virtual bool Eases(SaveEase ease) => Kind == Does.Saves && Room.Definition.SaveEaseOf(Room.Session).HasFlag(ease);
 
     /// <summary>
     /// Whether the player, held by a save made unasked, asks to leave it on this update: a press of left, right or
@@ -531,9 +568,8 @@ public partial class Station : RoomObject, IShowsWork
     protected virtual void CutWorkShort()
     {
         Sound(StopSound);
-        if (_workingEffect is { } effect && IsInstanceValid(effect) && !effect.IsQueuedForDeletion() && !Room.IsLeaving(effect))
+        if ((_stage?.Current as Working)?.TakeEffect() is { } effect && IsInstanceValid(effect) && !effect.IsQueuedForDeletion() && !Room.IsLeaving(effect))
             Room.Remove(effect);
-        _workingEffect = null;
     }
 
     /// <summary>
@@ -545,14 +581,14 @@ public partial class Station : RoomObject, IShowsWork
     /// <param name="held">Whether it holds the player already, and so lets go of them after a no.</param>
     protected virtual void Ask(string effect, bool held)
     {
-        _asking = true;
-        Room.Session.RequestQuestion(AsksFirst, yes =>
+        _stage?.ChangeTo(new Asking());
+        Room.RequestQuestion(AsksFirst, yes =>
         {
-            _asking = false;
+            _stage?.ChangeTo(new Idle());
             if (!yes)
             {
                 // A no holds until the player steps out, or, where the game says, for the visit.
-                if (Room.Session.Definition.SaveEaseOf(Room.Session).HasFlag(SaveEase.NoHoldsForVisit))
+                if (Room.Definition.SaveEaseOf(Room.Session).HasFlag(SaveEase.NoHoldsForVisit))
                     _usedThisVisit = true;
                 else
                     _toStepOut = true;
@@ -573,7 +609,7 @@ public partial class Station : RoomObject, IShowsWork
     /// </summary>
     protected override void OnMeetPlayer()
     {
-        if (HowUsed != Use.RunningAgainst || Asks || _toStepOut || _heldAt is not null || _busy || _asking || _resting.Stepped().IsRunning)
+        if (HowUsed != Use.RunningAgainst || Asks || _toStepOut || _heldAt is not null || _stage?.Current is Working or Asking || _resting.Stepped().IsRunning)
             return;
         Player player = Room.Player;
         if (!CanBeUsed(player) || SideRunAgainst(player) is not { } side)
@@ -622,7 +658,7 @@ public partial class Station : RoomObject, IShowsWork
         bool standsIn = HowUsed == Use.StandingIn;
         // Only the whole of their place across is moved, to its middle: what they had of a pixel is kept, across and down.
         if (standsIn)
-            player.Position = new PixelPosition(player.Position.X.WithWhole(Position.X.Whole + Size.X / 2), player.Position.Y);
+            player.BeMovedTo(new PixelPosition(player.Position.X.WithWhole(Position.X.Whole + Size.X / 2), player.Position.Y));
         player.UseStation(facingOut: standsIn, overWhatTheyDo: !standsIn);
     }
 
@@ -633,26 +669,26 @@ public partial class Station : RoomObject, IShowsWork
         // A save is made as the work begins, its question answered: what the work
         // then shows and sounds comes after it, and a game ended meanwhile is saved all the same.
         // One made unasked is saved as its work ends instead, so that a player who leaves before then saves nothing.
-        _unasked = SkipsQuestion;
-        _tellsInNotice = Eases(SaveEase.NoPause);
-        if (Kind == Does.Saves && !_unasked)
+        bool unasked = SkipsQuestion, tellsInNotice = Eases(SaveEase.NoPause);
+        if (Kind == Does.Saves && !unasked)
             RequestSave();
-        _busy = true;
-        _workLength = Eases(SaveEase.Fast) ? FastSaveUpdates : WorkUpdates;
-        _working = Countdown.Of(_workLength);
+        int length = Eases(SaveEase.Fast) ? FastSaveUpdates : WorkUpdates;
         if (WorkingTimeline.Length > 0)
             Show(WorkingTimeline);
         Sound(StartSound);
+        Effect? left = null;
         if (effect.Length > 0)
         {
-            _workingEffect = Effect.Of(FrameTimeline.Read(Room.Content, effect), Position + PixelOffset.FromWhole(WorkingEffectAt.X, WorkingEffectAt.Y),
+            left = Effect.Of(FrameTimeline.Read(Room.Content, effect), Position + PixelOffset.FromWhole(WorkingEffectAt.X, WorkingEffectAt.Y),
                 holdsPlace: WorkingEffectHoldsPlace);
-            Room.Spawn(_workingEffect);
+            Room.Spawn(left);
         }
+
+        _stage?.ChangeTo(new Working(length, unasked, tellsInNotice, left));
     }
 
     /// <summary>Asks for the game to be saved, to resume at this station or at the entry point it names.</summary>
-    protected virtual void RequestSave() => Room.Session.RequestSave(Room.SceneFilePath, ResumesAt.Length > 0 ? ResumesAt : Name);
+    protected virtual void RequestSave() => Room.RequestSave(Room.SceneFilePath, ResumesAt.Length > 0 ? ResumesAt : Name);
 
     /// <summary>
     /// Whether the station has anything to do for the player: a refill station does nothing for one who is full,
@@ -669,7 +705,7 @@ public partial class Station : RoomObject, IShowsWork
     };
 
     /// <summary>Whether the map of the area the room lies in has been revealed.</summary>
-    protected virtual bool MapIsRevealed => Room.Place.Area.Length > 0 && Room.Session.Progress.Has(StationWords.MapRevealedFact(Room.Place.Area));
+    protected virtual bool MapIsRevealed => Room.Place.Area.Length > 0 && Room.Progress.Has(StationWords.MapRevealedFact(Room.Place.Area));
 
     /// <summary>Shows the station at rest: as one with nothing more to do, where it has a look for that and it is so.</summary>
     protected virtual void ShowAtRest() =>
@@ -683,13 +719,13 @@ public partial class Station : RoomObject, IShowsWork
         {
             case Does.Saves:
                 // Saved as its work began, unless it was made unasked.
-                if (_unasked)
+                if (_stage?.Current is Working { Unasked: true })
                     RequestSave();
                 break;
             case Does.RevealsMap:
                 if (Room.Place.Area.Length == 0)
                     throw new InvalidOperationException($"The map station \"{Name}\" is in a room that is in no area.");
-                Room.Session.Progress.Record(StationWords.MapRevealedFact(Room.Place.Area));
+                Room.Progress.Record(StationWords.MapRevealedFact(Room.Place.Area));
                 break;
             case Does.Refills:
                 foreach (string amount in Values.Refills)

@@ -250,7 +250,7 @@ public partial class Trigger : Node2D, IPlaced
     {
         _fired = true;
         if (Says.Length > 0)
-            room.Session.RequestConversation(Says);
+            room.RequestConversation(Says);
         if (Target.IsEmpty)
             return;
         Node target = GetNodeOrNull(Target)

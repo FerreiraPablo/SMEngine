@@ -13,8 +13,14 @@ namespace Engine.Ui;
 /// again as the display, the scheme or the player's layout of them changes; they are drawn by the game, over play and under the screens laid over it, and
 /// are not the game's picture's.
 /// </summary>
-public partial class TouchOverlay : CanvasLayer
+public partial class TouchOverlay : CanvasLayer, ITakes<InstalledSchemes>
 {
+    /// <summary>The control schemes there are, handed by the session it is made with.</summary>
+    private InstalledSchemes? _schemes;
+
+    /// <inheritdoc/>
+    public void Take(InstalledSchemes service) => _schemes = service;
+
     /// <summary>The game played, which the scheme's answers are asked for in the situation of.</summary>
     private readonly GameSession _session;
 
@@ -55,6 +61,7 @@ public partial class TouchOverlay : CanvasLayer
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
         _look = look ?? throw new ArgumentNullException(nameof(look));
+        session.Hand(this);
         FollowViewportEnabled = false;
         Visible = false;
     }
@@ -148,7 +155,7 @@ public partial class TouchOverlay : CanvasLayer
         }
 
         _heldBefore = [];
-        _layout = new TouchLayout(session, (GetParent() as GameHud)?.StripHeight ?? 0, _look);
+        _layout = new TouchLayout(session, _schemes ?? throw new InvalidOperationException("The touch controls were handed no control schemes."), (GetParent() as GameHud)?.StripHeight ?? 0, _look);
         foreach (TouchControl control in _layout.Controls)
             AddChild(control);
     }

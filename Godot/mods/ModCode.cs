@@ -447,6 +447,10 @@ internal static class ModValues
     public static ModValue Word<T>(T choice)
         where T : struct, Enum => ModValue.Of(World.PlacedKind.SnakeCase(choice.ToString()));
 
+    /// <summary>The word a state is to code: its class's name in lower-case words joined by underscores, as a choice's is.</summary>
+    /// <param name="name">What the state is called (<see cref="Engine.Actors.Components.State{TOwner}.Name"/>).</param>
+    public static ModValue StateWord(string name) => ModValue.Of(World.PlacedKind.SnakeCase(name));
+
     /// <summary>The choice a word is.</summary>
     /// <typeparam name="T">The enumeration the choice is of.</typeparam>
     /// <param name="value">The word, as <see cref="Word{T}"/> writes it.</param>

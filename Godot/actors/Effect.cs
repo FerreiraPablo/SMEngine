@@ -11,7 +11,7 @@ namespace Engine.Actors;
 /// projectile or an enemy. A cue of its timeline that is "sound:" and a sound's name asks for that sound; one that
 /// is "drift:" and two numbers, pixels across and down an update, makes that its velocity from then on.
 /// </summary>
-public partial class Effect : Node2D, IRoomEntity, Ui.IRecoloured, Core.ISoundSource, Engine.Looks.IDrawnByLook
+public partial class Effect : Node2D, IRoomEntity, IHoldsPlace, Ui.IRecoloured, Core.ISoundSource, Engine.Looks.IDrawnByLook
 {
     /// <inheritdoc/>
     public void Recolour(string source, IReadOnlyList<Shared.ColourSwap> swaps) => _visual?.Recolour(source, swaps);
@@ -32,7 +32,7 @@ public partial class Effect : Node2D, IRoomEntity, Ui.IRecoloured, Core.ISoundSo
     private Room? _room;
 
     /// <summary>The effect's velocity, for one that drifts or falls.</summary>
-    public PixelVelocity Velocity { get; set; }
+    public PixelVelocity Velocity { get; private set; }
 
     /// <summary>Where each picture's top-left corner lies from the effect's place, in pixels.</summary>
     public Vector2I PictureOffset { get; set; }
@@ -284,7 +284,7 @@ public partial class Effect : Node2D, IRoomEntity, Ui.IRecoloured, Core.ISoundSo
     {
         if (StaysWithin is not { } side)
             return false;
-        Camera camera = room.Session.Camera;
+        Camera camera = room.Camera;
         int across = Position.X.Whole - camera.Left, down = Position.Y.Whole - camera.Top;
         return across < 0 || across >= side || down < 0 || down >= side;
     }
@@ -297,7 +297,7 @@ public partial class Effect : Node2D, IRoomEntity, Ui.IRecoloured, Core.ISoundSo
         foreach (string cue in player.Step())
         {
             if (cue.StartsWith("sound:", StringComparison.Ordinal))
-                room.Session.Sounds.Request(cue["sound:".Length..], channel: "effects", from: this);
+                room.Sounds.Request(cue["sound:".Length..], channel: "effects", from: this);
             else if (cue.StartsWith("drift:", StringComparison.Ordinal))
                 Velocity = DriftOf(cue);
             else if (cue != "drop")

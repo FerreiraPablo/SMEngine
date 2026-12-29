@@ -35,11 +35,11 @@ internal sealed class LiquidStir(LiquidStir.Feel feel, SwimTrail? way) : Engine.
     /// <summary>Water: a tall crown, many drops and a jet.</summary>
     internal static readonly Feel Water = new(1, true, 1, 1, true, false);
 
-    /// <summary>Lava: a low, heavy crown and a couple of big blobs that cool as they fall, no jet, and no spray from wading.</summary>
-    internal static readonly Feel Lava = new(0.4, false, 0.45f, 0.2f, false, true);
+    /// <summary>A hot liquid that boils thick, as lava: a low, heavy crown and a couple of big blobs that cool as they fall, no jet, and no spray from wading.</summary>
+    internal static readonly Feel Thick = new(0.4, false, 0.45f, 0.2f, false, true);
 
-    /// <summary>Acid: thin as water, its splash a little lower.</summary>
-    internal static readonly Feel Acid = new(0.8, true, 0.9f, 0.8f, true, false);
+    /// <summary>A hot liquid that boils thin, as acid: thin as water, its splash a little lower.</summary>
+    internal static readonly Feel Thin = new(0.8, true, 0.9f, 0.8f, true, false);
 
     /// <summary>How many splashes are drawn at once, the first few kept for plunges and the rest for spray, so that a long wade never cuts a plunge's splash short.</summary>
     private const int Most = 16, KeptForPlunges = 4;
@@ -391,8 +391,8 @@ internal sealed class LiquidStir(LiquidStir.Feel feel, SwimTrail? way) : Engine.
     /// name="liquid"/> in <paramref name="room"/> are watched going through it, the player only where they meet it.</summary>
     public void Watch(Liquid liquid, Engine.World.Room room)
     {
-        double surface = liquid.Surface.ToNumber(), now = room.Session.PlaySeconds;
-        _update = room.Session.PlayedUpdates;
+        double surface = liquid.Surface.ToNumber(), now = room.PlaySeconds;
+        _update = room.PlayedUpdates;
         _playerSplashesDue.RemoveAll(splash => splash.At + Lasts < now);
         _plunges.RemoveAll(plunge => plunge.Thrown.At + Lasts < now);
         if (_wentIn + Lasts < now)
@@ -436,7 +436,7 @@ internal sealed class LiquidStir(LiquidStir.Feel feel, SwimTrail? way) : Engine.
     /// </summary>
     private void WatchEnemies(Engine.World.Room room, double surface, double now)
     {
-        long update = room.Session.PlayedUpdates;
+        long update = room.PlayedUpdates;
         foreach (Enemy enemy in room.Enemies)
         {
             double x = enemy.Position.X.ToNumber(), y = enemy.Position.Y.ToNumber();

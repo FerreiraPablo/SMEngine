@@ -55,7 +55,10 @@ public sealed class GameSession
         LayMods();
         Random = new GameRandom(definition.CreateRandomSequence());
         // The engine's own services come before the game's: a ride that outlasts a room is every game's.
-        Services = [new World.Objects.CarriedRide(), .. definition.CreateServices()];
+        Services.Add(Rides);
+        definition.AddServices(Services);
+        foreach (ISessionService service in Services.All)
+            Hand(service);
         ScrollCells = definition.CreateScrollCells(this);
         Clock = new GameClock(definition.ClockPeriod, definition.ShortClockPeriod);
         Sounds = new SoundRequests(definition.CreateSoundFlow(content));
@@ -89,16 +92,20 @@ public sealed class GameSession
     /// <summary>The game being played.</summary>
     public GameDefinition Definition { get; }
 
-    /// <summary>The session-long services the game adds.</summary>
-    public IReadOnlyList<ISessionService> Services { get; }
+    /// <summary>The session-long services: the engine's own and those the game adds.</summary>
+    public SessionServices Services { get; } = new();
 
-    /// <summary>The game's service of type <typeparamref name="T"/>.</summary>
-    /// <typeparam name="T">The service's own class, or an interface it alone of the game's services has.</typeparam>
-    /// <exception cref="InvalidOperationException">The game has no such service.</exception>
-    public T Service<T>()
-        where T : class, ISessionService =>
-        Services.OfType<T>().FirstOrDefault()
-        ?? throw new InvalidOperationException($"The game has no session service of type {typeof(T).Name}.");
+    /// <summary>The rides that outlast a room, which every game has.</summary>
+    public World.Objects.CarriedRide Rides { get; } = new();
+
+    /// <summary>
+    /// Hands <paramref name="made"/> each of the session's services it takes (<see cref="ITakes{TService}"/>). The
+    /// session hands a mode as it takes control and the player as they are made, and a room each thing that joins it;
+    /// what is made with the session is handed by it as it is made; and whatever makes anything else that takes one
+    /// hands it so, before it does any of its work.
+    /// </summary>
+    /// <param name="made">Something just made.</param>
+    public void Hand(object made) => Services.HandTo(made);
 
     /// <summary>Where the game's assets are loaded from.</summary>
     public ContentLibrary Content { get; }
@@ -374,7 +381,7 @@ public sealed class GameSession
         (_pauseAskedBy, _whenPauseOver) = (null, null);
         SaveRequested = null;
         NoticeAsked = null;
-        foreach (ISessionService service in Services)
+        foreach (ISessionService service in Services.All)
             service.BeginAgain();
     }
 
@@ -489,7 +496,7 @@ public sealed class GameSession
     /// </summary>
     public void OpenUpdate()
     {
-        foreach (IUpdateOpener opener in Services.OfType<IUpdateOpener>())
+        foreach (IUpdateOpener opener in Services.All.OfType<IUpdateOpener>())
             opener.OpenUpdate(this);
     }
 
@@ -521,6 +528,7 @@ public sealed class GameSession
         Player made = Definition.CreatePlayer();
         if (Engine.Mods.ModApi.ClassFor(made.GetType()) is not null)
             made = (Player)Engine.Mods.ModClass.Over(made);
+        Hand(made);
         made.Inventory.GoBy(Definition.ReadAbilities(Content));
         return made;
     }

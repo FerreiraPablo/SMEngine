@@ -38,7 +38,7 @@ namespace Engine.Actors;
 /// </remarks>
 [ModKind("enemy")]
 [ModOverridable]
-public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, IReadsDefinition, Movement.IMoves, ISoundSource, IHasModCode
+public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IMeetsShots, ITouchesPlayer, ILaunchesShots, IShowsFrozen, IPlaced, IReadsDefinition, Movement.IMoves, ISoundSource, IHasModCode
 {
     /// <inheritdoc/>
     (ContentLibrary Content, string File)? IHasModCode.ModCode => _room is null ? null : (_room.Content, Code.Length > 0 ? Code : _room.Content.CodeOfDefinition(DataFile));
@@ -113,9 +113,6 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
     /// <summary>The updates left for which no hit can land on it, set by the last hit's reaction or by itself.</summary>
     private Countdown _unhittable = Countdown.Over;
 
-    /// <summary>The updates left of the status it is in; it may be over while the status still waits for its next turn to end.</summary>
-    private Countdown _statusLeft = Countdown.Over;
-
     /// <summary>The updates left of its hurt flash.</summary>
     private Countdown _flash = Countdown.Over;
 
@@ -173,14 +170,51 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
     /// <summary>Its health.</summary>
     public virtual Health Health => _health ?? throw new InvalidOperationException($"The enemy \"{Name}\" is not in a room.");
 
+    /// <summary>Whether it is in a status, and which: none until it is first put in one.</summary>
+    private StateMachine<Enemy>? _condition;
+
+    /// <summary>In no status.</summary>
+    private sealed class Unaffected : State<Enemy>
+    {
+        /// <inheritdoc/>
+        public override State<Enemy> Step(Enemy owner) => this;
+    }
+
+    /// <summary>In a status, for a time.</summary>
+    /// <param name="status">The status, by its name.</param>
+    /// <param name="left">The updates left of it.</param>
+    private sealed class Affected(string status, Countdown left) : State<Enemy>
+    {
+        /// <summary>The status, by its name.</summary>
+        public string Status => status;
+
+        /// <summary>The updates left of it; it may be over while the status still waits for the enemy's next turn to end.</summary>
+        public Countdown Left { get; private set; } = left;
+
+        /// <summary>Runs its time out: it ends on the enemy's next turn.</summary>
+        public void RunOut() => Left = Countdown.Over;
+
+        /// <summary>Counts one turn of its time down.</summary>
+        /// <param name="owner">The enemy.</param>
+        /// <returns>Itself: a status ends as the enemy's turn finds its time run out.</returns>
+        public override State<Enemy> Step(Enemy owner)
+        {
+            Left = Left.Stepped();
+            return this;
+        }
+    }
+
     /// <summary>The status it is in, by name; empty for none.</summary>
-    public virtual string Status { get; private set; } = "";
+    public virtual string Status => (_condition?.Current as Affected)?.Status ?? "";
+
+    /// <summary>The updates left of the status it is in; over when it is in none.</summary>
+    protected virtual Countdown StatusLeft => (_condition?.Current as Affected)?.Left ?? Countdown.Over;
 
     /// <summary>Whether it is frozen.</summary>
     public virtual bool IsFrozen => Status == Frozen;
 
     /// <summary>How many more updates the enemy's status lasts; none when it is in no status.</summary>
-    public virtual int StatusUpdatesLeft => Status.Length > 0 ? _statusLeft.Remaining : 0;
+    public virtual int StatusUpdatesLeft => StatusLeft.Remaining;
 
     /// <summary>Whether it has been destroyed.</summary>
     public virtual bool IsDead { get; private set; }
@@ -272,7 +306,7 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
     protected virtual Facing TowardPlayer => Room.Player.Position.X.Whole < Position.X.Whole ? Facing.Left : Facing.Right;
 
     /// <summary>The gameplay random generator.</summary>
-    protected virtual GameRandom Random => Room.Session.Random;
+    protected virtual GameRandom Random => Room.Random;
 
     /// <summary>Reads its values from its data file, as <paramref name="content"/> gives it.</summary>
     /// <param name="content">The game's content, the mods played with laid over it.</param>
@@ -319,7 +353,7 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
     protected virtual void GlowFaintly()
     {
         foreach (ActorVisual visual in Visuals.ToArray())
-            SurfaceEmission.AddFaintTo(visual, Room.Session.Definition.EnemyGlow);
+            SurfaceEmission.AddFaintTo(visual, Room.Definition.EnemyGlow);
     }
 
     /// <summary>
@@ -549,7 +583,7 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
         // first turn it ever takes, which has shown nothing yet for a shot to land on or a touch to be made with.
         bool hadTurn = _hadTurn;
         _hadTurn = true;
-        bool settlesHits = !unhittableAtStart && (hadTurn || !Room.Session.Definition.PlayRules.EnemyTakesNoHitsOnFirstTurn);
+        bool settlesHits = !unhittableAtStart && (hadTurn || !Room.Definition.PlayRules.EnemyTakesNoHitsOnFirstTurn);
         if (settlesHits && !SettlesHitsAfterActing && !SettleHits())
             return;
 
@@ -571,13 +605,13 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
             heldByStatus = IsFrozen;
             if (heldByStatus)
                 (_flash, _hurt) = (Countdown.Over, false);
-            if (_statusLeft.IsOver || !Room.Session.Definition.StatusLasts(Room.Session, Status))
+            if (StatusLeft.IsOver || !Room.Definition.StatusLasts(Room.Session, Status))
             {
                 EndStatus();
             }
             else
             {
-                _statusLeft = _statusLeft.Stepped();
+                _condition?.Step();
                 if (!FreezeHolds && IsFrozen)
                     LetGoOfFrozenBody();
             }
@@ -615,7 +649,7 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
         // no flash at all ends with the turn it began on.
         if (_flash.IsRunning)
             _flash = _flash.Stepped();
-        if (_hurt && _flash.Remaining < Math.Max(1, Room.Session.Definition.EnemyHurtEndsAtFlashLeft))
+        if (_hurt && _flash.Remaining < Math.Max(1, Room.Definition.EnemyHurtEndsAtFlashLeft))
             _hurt = false;
 
         // It is shown as it stands once its turn is over.
@@ -636,6 +670,18 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
     /// free.
     /// </summary>
     public virtual bool ShotsTakePlaces => true;
+
+    /// <summary>What an enemy launches glows by its pictures' maps.</summary>
+    bool ILaunchesShots.ShotsGlow => true;
+
+    /// <summary>A shot meets it as the shot moves where it is a fitting of the room (<see cref="ActsWithObjects"/>), and otherwise once all the shots have moved.</summary>
+    bool IMeetsShots.MetAsShotsMove => ActsWithObjects;
+
+    /// <summary>A shot that ends on an enemy's answer is no longer counted while what it leaves plays out.</summary>
+    bool IMeetsShots.FreesShotsEndedOnIt => true;
+
+    /// <summary>An enemy's touch on a player whose body is an attack is the player's attack on it, whatever it makes of the hit.</summary>
+    bool ITouchesPlayer.TouchIsPlayersAttack => true;
 
     /// <summary>
     /// Whether its hits are settled at the end of its turn, once it has acted and its timeline has moved on, with the
@@ -945,7 +991,7 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
 
         // With no place free in the room the shot is not fired: what is returned is in no room, and is done with.
         if (Room.Spawn(projectile) && type.Sound.Length > 0)
-            Room.Session.Sounds.Request(type.Sound, channel: "enemies", from: this);
+            Room.Sounds.Request(type.Sound, channel: "enemies", from: this);
         return projectile;
     }
 
@@ -1014,7 +1060,7 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
     protected virtual void Sound(string sound, SoundPriority priority = SoundPriority.Normal)
     {
         if (sound.Length > 0)
-            Room.Session.Sounds.Request(sound, channel: "enemies", priority: priority, from: this);
+            Room.Sounds.Request(sound, channel: "enemies", priority: priority, from: this);
     }
 
     /// <summary>Whether hits of a side can land on it now: not its own side's, and none while it is dead or asleep.</summary>
@@ -1081,7 +1127,7 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
     {
         ArgumentNullException.ThrowIfNull(reaction);
         ArgumentNullException.ThrowIfNull(hit);
-        return reaction.DamageFrom(Room.Session.Definition.DamageToEnemies(Room.Session, hit));
+        return reaction.DamageFrom(Room.Definition.DamageToEnemies(Room.Session, hit));
     }
 
     /// <summary>Takes a hit that landed on it: it answers as the part struck does, by its pose or its reactions, and is hurt, frozen, killed or unharmed by it.</summary>
@@ -1120,7 +1166,7 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
         Health health = HealthOf(part);
         bool lethal = damage > 0 && health.WouldBeEmptiedBy(damage);
         bool takesStatus = reaction.StatusWhen == StatusWhen.Always ||
-            (reaction.StatusWhen == StatusWhen.InsteadOfDying && lethal && !(Status == reaction.Status && _statusLeft.IsRunning));
+            (reaction.StatusWhen == StatusWhen.InsteadOfDying && lethal && !(Status == reaction.Status && StatusLeft.IsRunning));
         bool wasFrozen = IsFrozen;
         if (takesStatus)
         {
@@ -1309,14 +1355,14 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
             var remains = Remains.Of(FrameTimeline.Read(Room.Content, death), Position, _drops);
             LeftRemains = remains;
             if (replacement is not null)
-                remains.ReplaceWith(replacement, Room.Session.Definition.SpentDropUpdates);
+                remains.ReplaceWith(replacement, Room.Definition.SpentDropUpdates);
             Room.Spawn(remains);
         }
         else
         {
             Pickup? pickup = Drop(_drops, Position);
             if (replacement is not null)
-                Room.SpawnLater(replacement, pickup is null ? [] : [pickup], Room.Session.Definition.SpentDropUpdates);
+                Room.SpawnLater(replacement, pickup is null ? [] : [pickup], Room.Definition.SpentDropUpdates);
         }
 
         LetGoOfAll();
@@ -1573,7 +1619,7 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
     public virtual void Thaw()
     {
         if (IsFrozen)
-            _statusLeft = Countdown.Over;
+            (_condition?.Current as Affected)?.RunOut();
     }
 
     /// <summary>
@@ -1586,8 +1632,8 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(status);
         bool wasFrozen = IsFrozen;
-        Status = status;
-        _statusLeft = Countdown.Of(updates);
+        _condition ??= new StateMachine<Enemy>(this, new Unaffected());
+        _condition.ChangeTo(new Affected(status, Countdown.Of(updates)));
         if (IsFrozen && Solid is not null)
             Solid.Enabled = true;
         if (IsFrozen && Solid is null && OwnSize is { } own)
@@ -1634,10 +1680,10 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
     /// How its moves are tried against the room's blocks, unless a move says otherwise: the way the game's definition
     /// gives for its enemies (<see cref="GameDefinition.EnemyMoves"/>).
     /// </summary>
-    protected virtual MoveOptions Moves => Room.Session.Definition.EnemyMoves;
+    protected virtual MoveOptions Moves => Room.Definition.EnemyMoves;
 
     /// <summary>How its moves across are tried, unless a move says otherwise (<see cref="GameDefinition.EnemyMovesAcross"/>).</summary>
-    protected virtual MoveOptions MovesAcross => Room.Session.Definition.EnemyMovesAcross;
+    protected virtual MoveOptions MovesAcross => Room.Definition.EnemyMovesAcross;
 
     /// <summary>
     /// Moves it across by <paramref name="distance"/>, leftward when less than nothing, and says what stopped it:
@@ -1949,9 +1995,9 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
         {
             if (!_flash.IsRunning)
                 return false;
-            int each = Room.Session.Definition.EnemyFlashUpdatesEachWay;
+            int each = Room.Definition.EnemyFlashUpdatesEachWay;
             // The enemies are drawn once their pass is over, so the pass counted is this one too.
-            return each == 0 || (Room.Session.EnemyPasses + 1) / each % 2 == 1;
+            return each == 0 || (Room.EnemyPasses + 1) / each % 2 == 1;
         }
     }
 
@@ -1965,9 +2011,9 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
         {
             if (!IsFrozen)
                 return false;
-            int each = Room.Session.Definition.FrozenLookBlinkUpdatesEachWay;
-            return each == 0 || _statusLeft.Remaining >= Room.Session.Definition.FrozenLookSteadyUpdates
-                || _statusLeft.Remaining % (2 * each) >= each;
+            int each = Room.Definition.FrozenLookBlinkUpdatesEachWay;
+            return each == 0 || StatusLeft.Remaining >= Room.Definition.FrozenLookSteadyUpdates
+                || StatusLeft.Remaining % (2 * each) >= each;
         }
     }
 
@@ -2026,7 +2072,7 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
     /// blocks and is carried on, and touches no one; once the time has run out it stands still until the freeze ends
     /// on its next turn, but is no block and touches again.
     /// </summary>
-    protected virtual bool FreezeHolds => IsFrozen && _statusLeft.IsRunning;
+    protected virtual bool FreezeHolds => IsFrozen && StatusLeft.IsRunning;
 
     /// <summary>Lets go of the solid a freeze gave the enemy's body: its own solid goes back to how it is when not frozen.</summary>
     protected virtual void LetGoOfFrozenBody()
@@ -2045,7 +2091,7 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
         else
             DropFrozenSolid();
         string ended = Status;
-        Status = "";
+        _condition?.ChangeTo(new Unaffected());
         TellFreeze(wasFrozen);
         OnStatusEnded(ended);
     }
@@ -2055,14 +2101,16 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
 
     /// <summary>
     /// Lets the enemy touch the player if a part of it overlaps the player's body. A player whose body is itself an
-    /// attack is kept safe from no enemy by an earlier hurt: as an enemy that shows a picture takes its turn to
-    /// touch, whatever safety a hurt left the player ends, whether or not the two then meet. A player still safe
+    /// attack is kept safe from no enemy by an earlier hurt: as an enemy takes its turn to touch, whatever safety a
+    /// hurt left the player ends, whether or not the two then meet; where the game's rules say so, one that shows no
+    /// picture leaves it (<see cref="PlayRules.UnseenEnemyLeavesSafety"/>). A player still safe
     /// from a hurt is not touched at all: the touch is not looked for, and nothing the enemy does on touching
     /// them happens.
     /// </summary>
     protected virtual void TouchPlayer()
     {
-        if (_animation is { Shown.Picture.Length: > 0 } && !Room.Player.Decides(PlayerDecisions.SafetyOutlastsAttack) && Room.Player.BodyPowers.Any(power => power.IsActive))
+        bool endsSafety = _animation is { Shown.Picture.Length: > 0 } || !Room.Definition.PlayRules.UnseenEnemyLeavesSafety;
+        if (endsSafety && !Room.Player.Decides(PlayerDecisions.SafetyOutlastsAttack) && Room.Player.BodyPowers.Any(power => power.IsActive))
             Room.Player.BeInvincibleFor(0);
         if (Room.Player.IsInvincible)
             return;
