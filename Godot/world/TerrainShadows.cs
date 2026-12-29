@@ -6,7 +6,7 @@ using Godot;
 namespace Engine.World;
 
 /// <summary>
-/// How light meets a room's solid terrain (the experiment of #3999), worked out from the terrain's pixels lit as rock
+/// How light meets a room's solid terrain (#3999), worked out from the terrain's pixels lit as rock
 /// (<see cref="Terrain.SolidPixels"/>) and those that stop light (<see cref="Terrain.BlockingPixels"/>), whatever stops
 /// The player among them. Every pixel lit as rock has its distance to the nearest open one measured once, for how deep into
 /// rock each pixel lies (<see cref="Depth"/>, over which the light on the rock fades to nothing <see cref="Reach"/>

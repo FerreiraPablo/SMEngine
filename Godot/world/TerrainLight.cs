@@ -4,7 +4,7 @@ using Godot;
 namespace Engine.World;
 
 /// <summary>
-/// The light that falls on a room's tiles (the experiment of #3999), drawn apart from the tiles themselves, which take
+/// The light that falls on a room's tiles (#3999), drawn apart from the tiles themselves, which take
 /// none: the tiles drawn again, black, and added on, so that only the light on them shows, faded the
 /// deeper into rock it falls, from all of it at the surface to none <see cref="TerrainShadows.Reach"/> pixels in, so a
 /// lit face shows a soft skin of light rather than a lit block. How deep each pixel lies comes from the terrain's

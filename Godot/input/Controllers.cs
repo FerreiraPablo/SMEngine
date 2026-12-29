@@ -23,6 +23,14 @@ public static class Controllers
     /// <summary>The controller the player holds: the one a button was last pressed on, or else the first read; none with none connected.</summary>
     public static int? Held => LastPressed ?? Read().Cast<int?>().FirstOrDefault();
 
+    /// <summary>Whether a controller is connected now, read or not.</summary>
+    public static bool AnyConnected => Godot.Input.GetConnectedJoypads().Count > 0;
+
+    /// <summary>A controller came or went: what shows which device the player has is laid again by it.</summary>
+    public static event Action? Changed;
+
+    static Controllers() => Godot.Input.JoyConnectionChanged += static (_, _) => Changed?.Invoke();
+
     /// <summary>The controllers connected now that are read, by Godot's numbers for them.</summary>
     public static IReadOnlyList<int> Read() =>
         Read(Godot.Input.GetConnectedJoypads().Select(id => new Controller(id, Godot.Input.IsJoyKnown(id), ModelOf(id))));

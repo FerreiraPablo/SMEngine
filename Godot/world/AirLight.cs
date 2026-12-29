@@ -4,7 +4,7 @@ using Godot;
 namespace Engine.World;
 
 /// <summary>
-/// The air of a room, as a lamp's beam shows in it (the experiment of #3999): a faint glow where a light falls through
+/// The air of a room, as a lamp's beam shows in it (#3999): a faint glow where a light falls through
 /// the open room, none within rock (<see cref="TerrainShadows.Depth"/>), in front of all the room's tiles (the open part of a
 /// rock's edge tile glows as the mid-ground beside it does) and behind what stands in the room, over its
 /// backdrop, so a beam crossing open space shows where nothing in the room stands for it to light. Only the lights

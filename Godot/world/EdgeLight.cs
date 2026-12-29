@@ -4,7 +4,7 @@ using Godot;
 namespace Engine.World;
 
 /// <summary>
-/// The light on what stands in front of the room's lights (the experiment of #3999): a thing drawn in front of the
+/// The light on what stands in front of the room's lights (#3999): a thing drawn in front of the
 /// player, the part of a picture drawn in front of the room's things, grass and machines the player passes behind.
 /// Every light in the room lies behind it, so it is lit only about its outline, as a wall is about its face: what it
 /// draws is drawn again, black, and added on, with a light function that adds the light falling on it faded by how far

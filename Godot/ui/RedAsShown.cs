@@ -5,7 +5,7 @@ using Godot;
 namespace Engine.Ui;
 
 /// <summary>
-/// The look of a glow that shines red as it is shown (the experiment of #3999): a picture drawn again over itself, added
+/// The look of a glow that shines red as it is shown (#3999): a picture drawn again over itself, added
 /// on and unshaded so that the world's dark does not reach it, each pixel a colour effect changes now in the colour it
 /// is changed to, as strongly as that is red, and nothing else of the picture. A flash that turns a room's greys red
 /// shines red in the flash, more strongly as it reddens, and not at all between flashes; what is pictured red and not

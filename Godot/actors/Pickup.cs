@@ -81,7 +81,7 @@ public partial class Pickup : Node2D, IRoomEntity, IHoldsPlace, Core.ISoundSourc
             _visual.PictureOffset = new Vector2I(-Type.Size / 2, -Type.Size / 2);
         AddChild(_visual);
         _visual.Bind(room.Content);
-        // A pickup whose pictures flash by a map shines by it, lighting nothing (the experiment of #3999): a weapon
+        // A pickup whose pictures flash by a map shines by it, lighting nothing (#3999): a weapon
         // pickup, on the updates it flashes. The map is a pickup's own (FlashMap), so that a pickup may show the picture
         // of something that shines by its own map all the time, as a rocket fired does, without that being taken
         // for its flash (#5535).

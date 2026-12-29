@@ -10,8 +10,7 @@ namespace Engine.World;
 /// on the whole (<see cref="JoinedAt"/>, #4928); and one whose rooms do not all take the cells of the map their scenes give
 /// them says which they take (<see cref="Shapes"/>, #4956); what stands at its exits may be the layout's too (<see cref="Heads"/>),
 /// and where a player arriving through one is held across their screen (<see cref="ArrivalClamps"/>, #5242). A world laid out
-/// anew may set its game objectives (<see cref="Objectives"/>) and an escape of its own (<see cref="Escape"/>): play reads them
-/// here, never what made the layout.
+/// anew may set its game objectives (<see cref="Objectives"/>): play reads them here, never what made the layout.
 /// </summary>
 public sealed class WorldLayout
 {
@@ -48,7 +47,6 @@ public sealed class WorldLayout
     /// <param name="heads">What stands at the exits where it is not the scene's own.</param>
     /// <param name="clamps">Where an arriving player is held across their screen, for the exits that hold them.</param>
     /// <param name="objectives">The game's objectives, in their order; empty for none.</param>
-    /// <param name="escape">The world's own escape; null for the game's.</param>
     /// <param name="isAuthored">Whether it is the world as its rooms' files give it.</param>
     internal WorldLayout(
         IReadOnlyDictionary<ExitRef, ExitRef?> leads, IReadOnlyDictionary<string, string> items, IReadOnlyDictionary<string, RoomPlace> places,

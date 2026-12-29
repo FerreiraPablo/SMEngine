@@ -880,8 +880,10 @@ public abstract partial class GameDefinition : Resource
     /// Makes the mode that tells the player of <paramref name="failure"/>, which stopped play, and goes on to the title or
     /// the mods from there (#4974). Plainly the game has no screen for it, and ends with the failure.
     /// </summary>
+    /// <param name="session">The game that was stopped.</param>
+    /// <param name="failure">What went wrong, in which mod.</param>
     /// <exception cref="ModException">The game has no screen that tells of a mod's failure.</exception>
-    public virtual GameMode CreateModFailureMode(ModFailure failure) => throw new ModException(failure);
+    public virtual GameMode CreateModFailureMode(GameSession session, ModFailure failure) => throw new ModException(failure);
 
     /// <summary>Adds the session-long services of this game's to a session being made, one of each, in the order they are stepped in.</summary>
     /// <param name="services">The session's services, the engine's own in it already.</param>

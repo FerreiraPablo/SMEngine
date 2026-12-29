@@ -966,7 +966,7 @@ public sealed class GameSession
     private GameMode Stop(ModFailure failure, Exception exception)
     {
         GD.PrintErr($"[update {UpdateNumber}] play stops at a failure of the mod \"{failure.Mod}\": {exception}");
-        return Definition.CreateModFailureMode(failure);
+        return Definition.CreateModFailureMode(this, failure);
     }
 
     /// <summary>The mode that tells the player of what went wrong in a mod as the mods were laid; null where nothing did, or it was told.</summary>
@@ -979,7 +979,7 @@ public sealed class GameSession
         // The others set aside with it are shown on their rows under MODS, and are not told of one by one.
         _told.UnionWith(Mods.AllSetAside);
         _told.Add(untold);
-        return Definition.CreateModFailureMode(untold);
+        return Definition.CreateModFailureMode(this, untold);
     }
 
     /// <summary>Puts <paramref name="next"/> in control, with what it is laid over, and lets go of what it is not.</summary>

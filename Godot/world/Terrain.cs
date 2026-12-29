@@ -1841,7 +1841,7 @@ public partial class Terrain : Node2D, ITerrainShape, Ui.IRecoloured
 
     /// <summary>
     /// The tile pictures light falls on through and through, as on a thing standing in the room rather than on rock
-    /// (the experiment of #3999): statues built of tiles. Each is as the room's layouts name it. They stop
+    /// (#3999): statues built of tiles. Each is as the room's layouts name it. They stop
     /// light going on past them, as they stop the player (<see cref="BlockingPixels"/>).
     /// </summary>
     [Export]
@@ -1870,8 +1870,7 @@ public partial class Terrain : Node2D, ITerrainShape, Ui.IRecoloured
     public string[] NotRockWhenOpen { get; set; } = [];
 
     /// <summary>
-    /// The room's pixels that stop light going on past them as the terrain is now, row by row (the experiment of
-    /// #3999): whatever stops the player, whole (a solid tile, a block solid now, a slope on its own side of its line; the
+    /// The room's pixels that stop light going on past them as the terrain is now, row by row (#3999): whatever stops the player, whole (a solid tile, a block solid now, a slope on its own side of its line; the
     /// owner's, 2026-12-05: nothing that stops the player lets light out at its other side), save glass (<see
     /// cref="LightPasses"/>); and the rock drawn where the player passes, an open tile drawn as the room's rock where
     /// its picture draws rock (<see cref="RockPixels"/>, <see cref="DrawnAsRock"/>) and a slope's rock drawn past its

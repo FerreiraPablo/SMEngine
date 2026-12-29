@@ -19,7 +19,7 @@ public partial class Backdrop : Node2D, IPlaced, Ui.IRecoloured
     public virtual bool LiesBehindRoom => true;
 
     /// <summary>
-    /// The light mask of what lies far behind the room (the experiment of #3999): no light in the room reaches it,
+    /// The light mask of what lies far behind the room (#3999): no light in the room reaches it,
     /// a shot's or the visor's glow lighting the rock about it and not the sky beyond.
     /// </summary>
     public const int FarLightMask = 2;
@@ -79,7 +79,7 @@ public partial class Backdrop : Node2D, IPlaced, Ui.IRecoloured
     private long _updates;
 
     /// <summary>
-    /// Whether it shines through the world's dark (the experiment of #3999), as what gives off light does: the open
+    /// Whether it shines through the world's dark (#3999), as what gives off light does: the open
     /// sky over the escape, flashing red, the light of the scene. Otherwise it is darkened as everything is.
     /// </summary>
     [Export]

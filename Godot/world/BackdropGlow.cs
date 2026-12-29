@@ -3,7 +3,7 @@ using Godot;
 namespace Engine.World;
 
 /// <summary>
-/// What of a backdrop's picture glows (the experiment of #3999): its emission map, drawn over the picture unlit and added
+/// What of a backdrop's picture glows (#3999): its emission map, drawn over the picture unlit and added
 /// on, the world's dark undone for it and as much of it given as every glow is (<see cref="WorldLight.Given"/>), and
 /// lighting nothing, as far-off screens shine. Its backdrop makes it the first time its picture has a map, draws it
 /// laid as the picture is, and

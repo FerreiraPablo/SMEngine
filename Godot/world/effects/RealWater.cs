@@ -7,7 +7,7 @@ using Godot;
 namespace Engine.World.Effects;
 
 /// <summary>
-/// The look of a room's water (the experiment of #3999, in place of its tiled pictures): what lies
+/// The look of a room's water (in place of its tiled pictures, #3999): what lies
 /// behind the water seen through it by whole pixels of the game, bent by its moving and by the water the player stirs
 /// as they swim, losing the colours the water has not more the deeper it lies, with two nets of light gathered by the
 /// surface playing on it near the top, what lies above mirrored faintly just under the surface, and the bubbles they

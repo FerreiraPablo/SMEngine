@@ -3,7 +3,7 @@ using Godot;
 namespace Engine.World;
 
 /// <summary>
-/// One of a room's layers of tiles, each drawn at its own depth and lit as its kind is (the experiment of #3999), from
+/// One of a room's layers of tiles, each drawn at its own depth and lit as its kind is (#3999), from
 /// the back: the mid-ground, the room's open tiles with pictures, walls the player walks in front of
 /// (<see cref="RoomDepth.MidGround"/>); the wall, what is solid, slopes and blocks (<see cref="RoomDepth.Tiles"/>);
 /// and the foreground, the part of a tile's picture drawn in front of what stands in the room, grass the player walks

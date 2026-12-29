@@ -109,8 +109,8 @@ public partial class Item : RoomObject, IFinishesAfterMessages, IStruckWithBlock
             var visual = new ActorVisual { Name = "Visual", Picture = _type.Picture, PictureOffset = new Vector2I(-Size.X / 2, -Size.Y / 2) };
             AddChild(visual);
             visual.Bind(Room.Content);
-            // An item whose pictures have emission maps glows by them and lights the room about it (the experiment of
-            // #3999); one whose pictures have maps to shine by shines, lighting nothing (#4272).
+            // An item whose pictures have emission maps glows by them and lights the room about it
+            // (#3999); one whose pictures have maps to shine by shines, lighting nothing (#4272).
             AddChild(new Actors.Components.SurfaceEmission { Name = "Glow", GlowsByMap = true });
             AddChild(new Actors.Components.SurfaceEmission { Name = "Shine", GlowsByMap = true, Map = "shine", Strength = 0 });
             // Every item glows faintly all over, but for those, as an enemy does (#4403).

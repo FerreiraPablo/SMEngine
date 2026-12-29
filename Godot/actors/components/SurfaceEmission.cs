@@ -7,7 +7,7 @@ using Godot;
 namespace Engine.Actors.Components;
 
 /// <summary>
-/// A thing whose surface gives off light (the experiment of #3999): its picture, as its visual shows it now, drawn
+/// A thing whose surface gives off light (#3999): its picture, as its visual shows it now, drawn
 /// again over itself unlit and added on, at the picture's own depth and with the world's dark undone for it, so its
 /// surface shines whatever the dark (only what its emission map shows, where the picture has one beside it: a door's
 /// cap, not the band behind it), over the part drawn in front of the room's things too; and a light cast

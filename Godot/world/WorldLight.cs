@@ -4,7 +4,7 @@ namespace Engine.World;
 
 /// <summary>
 /// How lit the world is while play is on screen: a canvas modulate over everything drawn on the main canvas, the rooms
-/// and all that stands in them, so that only what gives off light shows bright (the experiment of #3999). The world
+/// and all that stands in them, so that only what gives off light shows bright (#3999). The world
 /// is always somewhat dark (<see cref="WorldDark"/>), and a room may darken it further (<see cref="RoomDark"/>), as a
 /// room lit only by what glows in it does. A canvas takes one modulate only, so this is the one, kept by the session,
 /// and drawn only while play is on screen or kept beneath the mode in control. What is laid over play on a layer of its

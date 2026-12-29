@@ -1088,7 +1088,7 @@ public sealed class ContentLibrary
         regionImage?.Convert(Image.Format.Rgba8);
 
         // Every picture carries a map of how its surface faces, worked out from its own shape and shading, so that a
-        // light falling on it picks out its edges and bevels (the experiment of #3999).
+        // light falling on it picks out its edges and bevels (#3999).
         return new PictureSurfaces(image, SurfaceOf(image), regionImage, resized);
     }
 

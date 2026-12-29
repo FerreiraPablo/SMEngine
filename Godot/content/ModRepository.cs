@@ -321,10 +321,19 @@ public static class ModRepository
     public static IReadOnlySet<string> ClipsIn(string listed)
     {
         ArgumentNullException.ThrowIfNull(listed);
-        return ((Engine.Json.JsonArray)Engine.Json.JsonValue.Parse(listed)).Items.Cast<Engine.Json.JsonObject>()
-            .Where(static entry => entry["type"] is Engine.Json.JsonText { Value: "file" } && entry["size"] is Engine.Json.JsonNumber size && size.Value <= ModClip.Most)
-            .Select(static entry => ((Engine.Json.JsonText)entry["name"]!).Value).Where(static name => name.EndsWith(ModClip.Ending, StringComparison.Ordinal))
-            .Select(static name => name[..^ModClip.Ending.Length]).ToHashSet(StringComparer.Ordinal);
+        var reader = new Engine.Json.JsonReader(listed);
+        var clips = new HashSet<string>(StringComparer.Ordinal);
+        reader.BeginArray();
+        while (reader.NextItem())
+        {
+            var entry = new Engine.Values.GitHubEntryData();
+            entry.ReadJson(reader);
+            if (entry.Type == "file" && entry.Size <= ModClip.Most && entry.Name.EndsWith(ModClip.Ending, StringComparison.Ordinal))
+                clips.Add(entry.Name[..^ModClip.Ending.Length]);
+        }
+
+        reader.End();
+        return clips;
     }
 
     /// <summary>The files in the clip of <paramref name="mod"/>, one that has one (<see cref="WithClips"/>), brought alone, with none of the mod's own files.</summary>

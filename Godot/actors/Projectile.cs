@@ -327,7 +327,7 @@ public partial class Projectile : Node2D, IRoomEntity, IHittable, IMeetsShots, I
                 _visual.Show(_timeline.Current);
 
             // What an enemy launches glows, and lights the room about it, by its pictures' emission maps where they
-            // have them (the experiment of #3999): a fireball, thrown magma; or shines lighting nothing, by their maps
+            // have them (#3999): a fireball, thrown magma; or shines lighting nothing, by their maps
             // to shine by: a thrown blade of light. Nothing else of it glows.
             if (_launcher is ILaunchesShots { ShotsGlow: true })
             {

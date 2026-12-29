@@ -4,7 +4,7 @@ using Godot;
 namespace Engine.World;
 
 /// <summary>
-/// The air over the pieces of a room's tiles drawn in front of the room's things (the experiment of #3999), whose
+/// The air over the pieces of a room's tiles drawn in front of the room's things (#3999), whose
 /// pictures hold some of the cave wall's open pixels beside the rock: there the air glows as the room's air does over
 /// the wall beside them (<see cref="AirLight"/>), none within rock (<see cref="TerrainShadows.Depth"/>). Its terrain
 /// makes it, at the depth of the tiles in front, drawn in pieces beneath it (<see cref="TileChunks"/>). Only the lights

@@ -5,8 +5,8 @@ using Godot;
 namespace Engine.World.Effects;
 
 /// <summary>
-/// The shimmer of the air in a hot room (the experiment of #3999, in place of the plain swaying of what lies
-/// behind the room), in two layers. Everything the room has drawn is seen through rising, wavering heat: it reads back
+/// The shimmer of the air in a hot room (in place of the plain swaying of what lies
+/// behind the room, #3999), in two layers. Everything the room has drawn is seen through rising, wavering heat: it reads back
 /// what is already on the screen and draws it again a little bent, the bending drifting upward and stronger toward the
 /// display's bottom; what is laid over play (the HUD) is not bent. Behind the room, what lies behind it (its backdrop)
 /// wavers again, tighter and quicker, as the far air does through more of the heat, before the room's tiles are drawn

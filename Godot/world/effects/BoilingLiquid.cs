@@ -8,7 +8,7 @@ using Godot;
 namespace Engine.World.Effects;
 
 /// <summary>
-/// The look of a room's lava or acid (the experiment of #3999, in place of its tiled pictures), a hot
+/// The look of a room's lava or acid (in place of its tiled pictures, #3999), a hot
 /// liquid that boils, in the colours of its own pictures (<see cref="Liquid"/>, which it draws in place of and follows: the liquid,
 /// its level and its moving stay the room's).
 /// <list type="bullet">

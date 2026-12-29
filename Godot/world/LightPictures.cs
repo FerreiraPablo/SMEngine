@@ -3,7 +3,7 @@ using Godot;
 namespace Engine.World;
 
 /// <summary>
-/// The shapes a light can be cast in, made once and shared (the experiment of #3999): a soft round glow, and a cone
+/// The shapes a light can be cast in, made once and shared (#3999): a soft round glow, and a cone
 /// thrown forward from a point, as a lamp or a visor casts it. Each is white, its strength falling off smoothly to
 /// nothing at its edge; a light gives it its colour.
 /// </summary>

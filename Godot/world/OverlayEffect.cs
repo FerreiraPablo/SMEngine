@@ -128,8 +128,8 @@ public partial class OverlayEffect : RoomEffect, IStepsAsUpdateOpens
     private void ShowAs(bool own)
     {
         Material = own ? OwnMaterial : _tiled;
-        // A picture laid over the view is the air's (haze, spores), not a surface: no light of the room falls on it (the
-        // experiment of #3999), as it lies over all, in front of what the light falls on.
+        // A picture laid over the view is the air's (haze, spores), not a surface: no light of the room falls on it
+        // (#3999), as it lies over all, in front of what the light falls on.
         LightMask = own ? OwnLightMask : 0;
         (ZIndex, ZAsRelative) = own ? (OwnDepth, false) : (_tiledDepth, true);
     }

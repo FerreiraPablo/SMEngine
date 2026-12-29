@@ -6,7 +6,7 @@ using Godot;
 namespace Engine.World.Effects;
 
 /// <summary>
-/// The glow of a hot room's rock (the experiment of #3999): the rock's glowing colours, which the room's heat colour
+/// The glow of a hot room's rock (#3999): the rock's glowing colours, which the room's heat colour
 /// effects pulse, give off light. Each of those effects shows its colours on this as on the room's tiles
 /// (<see cref="GlowsWith"/>). What glows of the room's tiles in an effect's colours the asset extractor works out once
 /// and writes beside the room's layout ("&lt;layout&gt;.&lt;effect&gt;.glow.png" for what lies in parts of tiles drawn

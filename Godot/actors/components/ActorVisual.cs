@@ -292,7 +292,7 @@ public partial class ActorVisual : Node2D, Ui.IRecoloured
 
     /// <summary>
     /// Whether the thing gives off its own light now (<see cref="SurfaceEmission"/>): then no other light falls on its
-    /// picture, which would only pile onto its glow (the experiment of #3999). So while any of what glows of it says it
+    /// picture, which would only pile onto its glow (#3999). So while any of what glows of it says it
     /// does (<see cref="GivesOwnLightBy"/>): a flying enemy's jet flame and its eye each glow by a map of their own.
     /// </summary>
     public bool GivesOwnLight => _givingLight.Count > 0;

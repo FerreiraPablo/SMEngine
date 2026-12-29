@@ -5,7 +5,7 @@ namespace Engine.World.Effects;
 
 /// <summary>
 /// What the experiment's 3D effects (#3999) share to look organic rather than sterile, as the owner found a spitting
-/// enemy's fireball (<see cref="SpitInDepth"/>) does: a smooth 3D value noise for shaders, and the shaping a surface
+/// enemy's fireball does: a smooth 3D value noise for shaders, and the shaping a surface
 /// takes from it, an outline that is not a mesh's clean edge but pushed in and out by noise that moves with time, so a
 /// form is amorphous and alive. What moves with time moves by the look clock (<c>game_time</c>, #5311), holding while
 /// play is held.
@@ -71,7 +71,7 @@ public static class EffectNoise
     /// A flame's shader, on a strip its head (along 0) at what burns and its tip (along 1) behind it: round at its head,
     /// narrowing to its tip, its edge licked ragged by two layers of noise that move along it, breaking up toward the
     /// tip, its colour a heat from <c>deep</c> at its edge through <c>mid</c> to <c>hot</c> near its head. A spitting
-    /// enemy's fireball's (<see cref="SpitInDepth"/>), which the owner took for a perfect reimagining.
+    /// enemy's fireball's.
     /// </summary>
     public const string FlameCode = """
         shader_type spatial;

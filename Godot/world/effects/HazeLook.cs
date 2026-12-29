@@ -10,7 +10,7 @@ namespace Engine.World.Effects;
 /// thickness, two layers of soft noise drifting past each other at the drift its picture has; or a low haze, thick
 /// over the ground and gone a little way up (#4407). Drawn over a place, it shows the mist of that place's own pixels,
 /// so it stays where it is as the view moves. A room's fog and haze (<see cref="RealFog"/>) are drawn in it, the fog worked out once a
-/// pixel of the game, and the title's haze over its floor (<see cref="TitleHaze"/>, #4536).
+/// pixel of the game, and a title's haze over its floor (#4536).
 /// </summary>
 /// <remarks>
 /// A low haze is given where the ground lies beneath each tile of the place it is drawn over: a picture of a pixel a

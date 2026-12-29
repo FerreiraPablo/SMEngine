@@ -5,7 +5,7 @@ using Godot;
 namespace Engine.Actors.Components;
 
 /// <summary>
-/// A thing light does not pass (the experiment of #3999), as a closed door does: an occluder over one of its colliders,
+/// A thing light does not pass (#3999), as a closed door does: an occluder over one of its colliders,
 /// casting the room's shadows as the terrain's solid tiles do, while that collider is enabled; none while it is not, as
 /// when the door has opened. It stands where its thing stands. One a glow makes for itself (<see cref="OwnGlowMask"/>,
 /// <see cref="SurfaceEmission.BlockedBy"/>) stops that glow's light alone. It tells its outline, as numbers, to its

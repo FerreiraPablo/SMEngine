@@ -6,8 +6,8 @@ using Godot;
 namespace Engine.World.Effects;
 
 /// <summary>
-/// Spores falling through a room as petals one by one (the experiment of #3999, in place of the overlay's tiled
-/// spore pictures): the same little petals, cut from the overlay's own pictures (its look file, as an
+/// Spores falling through a room as petals one by one (in place of the overlay's tiled
+/// spore pictures, #3999): the same little petals, cut from the overlay's own pictures (its look file, as an
 /// <see cref="OverlayEffect"/> reads it), each tumbling through its shapes as the pictures step, drifting down at the
 /// look's own drift (a little faster or slower each) and swaying from side to side, lying in the room or on the screen
 /// as the look says, drawn as the look blends and behind the room where it says so. Lying in the room, they fill all of

@@ -230,7 +230,7 @@ public sealed class InputRecording : IDisposable
 
     /// <summary>
     /// The writer's thread: each line to the file, flushed. What stops it is kept for the game's thread to throw, as an
-    /// exception may not leave a thread of the process (AGENTS.md, process-boundary error handling).
+    /// exception may not leave a thread of the process.
     /// </summary>
     private void Write()
     {
