@@ -298,6 +298,7 @@ public abstract partial class GameDefinition : Resource
     /// stand from the thing. Words said with none named are refused; a game in which nothing speaks so names none.
     /// </summary>
     [Export]
+    [ModFile(typeof(SpokenLineStyleData))]
     public string SpokenLineFile { get; set; } = "";
 
     /// <summary>
