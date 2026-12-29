@@ -599,6 +599,14 @@ public abstract partial class GameDefinition : Resource
     public bool ViewKeptInRoomsOwnEdges { get; set; }
 
     /// <summary>
+    /// The colour laid over what no light reaches of a room dark to play (<see cref="World.DarkCover"/>,
+    /// <see cref="World.Room.IsDark"/>): plainly black, through which nothing is seen; one let through in part shows the
+    /// room dimly under it.
+    /// </summary>
+    [Export]
+    public Color DarkRoomColour { get; set; } = Colors.Black;
+
+    /// <summary>
     /// Whether the game's rooms are joined by where they lie (<see cref="World.WorldEdges"/>): the world's index makes
     /// an exit along each stretch of a room's edge that another room of its area lies against, on the maps' cells, so
     /// that walking out of a room's bounds comes into whichever room lies there, at the same place along the edge, and

@@ -6,7 +6,7 @@ namespace Engine.World;
 /// <summary>
 /// Something of a room that may carry a light: the player, a shot, a room object. In a dark room
 /// (<see cref="Room.IsDark"/>) a place is lit only within such a light (<see cref="Room.IsLit"/>), which is what play
-/// asks; what is drawn of the dark and of the light reads the same and is never read back.
+/// asks; what is drawn of the dark and of the light reads the same (<see cref="DarkCover"/>) and is never read back.
 /// </summary>
 public interface IGivesLight
 {

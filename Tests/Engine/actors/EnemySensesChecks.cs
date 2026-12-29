@@ -117,6 +117,36 @@ public sealed class EnemySensesChecks
         Expect.False(enemy.Sees(400, 400));
     }
 
+    /// <summary>What is drawn of a dark room covers all of it on the display but what its lights reach, and nothing of a room that is not dark.</summary>
+    [Check]
+    public void TheDarkIsDrawnOverAllOfADarkRoomButWhatItsLightsReach()
+    {
+        var shown = new PixelRect(0, 0, 100, 60);
+        Expect.Equal(1, Engine.World.DarkCover.Unlit(shown, []).Count);
+        var unlit = Engine.World.DarkCover.Unlit(shown, [new PixelRect(40, 20, 20, 20), new PixelRect(90, 50, 40, 40)]);
+        Expect.Equal(
+            "0,0 100x20; 0,20 40x20; 60,20 40x20; 0,40 100x10; 0,50 90x10",
+            string.Join("; ", unlit.Select(rect => $"{rect.Left},{rect.Top} {rect.Width}x{rect.Height}")));
+
+        using var world = new StandInWorld(OpenRoom).StartAt(40, 80);
+        Engine.Values.PlayerValues values = Core.StandInPlayer.StandardValues();
+        values.Light = new Engine.Values.LightData { Across = 24, Down = 24 };
+        world.Assets.With(Core.StandInPlayer.ValuesFile, values.Serialize());
+        world.Room.Layers.Add(new Engine.World.RoomLayer { ResourceName = "night", Darkens = true });
+        world.Setup();
+        world.Step(1);
+        Expect.Equal(0, world.Room.Dark!.Covered.Count);
+
+        world.Room.TurnLayer("night", on: true);
+        world.Step(1);
+        PixelPosition player = world.Player.Position;
+        IReadOnlyList<PixelRect> covered = world.Room.Dark.Covered;
+        Expect.True(covered.Count > 0);
+        Expect.False(covered.Any(rect => rect.Contains(player.X.Whole, player.Y.Whole)), "where the player's light reaches is not covered");
+        Expect.False(covered.Any(rect => rect.Contains(player.X.Whole + 23, player.Y.Whole - 23)));
+        Expect.True(covered.Any(rect => rect.Contains(player.X.Whole + 24, player.Y.Whole)), "just beyond its reach is");
+    }
+
     /// <summary>A layer of the room that darkens it makes it dark while it is on.</summary>
     [Check]
     public void ALayerThatDarkensTheRoomMakesItDarkWhileItIsOn()

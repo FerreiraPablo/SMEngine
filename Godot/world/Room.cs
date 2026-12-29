@@ -302,6 +302,12 @@ public partial class Room : Node2D, ITriggerTarget
         }
     }
 
+    /// <summary>What draws the dark of the room over what its lights do not reach; made the first time the room is shown.</summary>
+    private DarkCover? _darkCover;
+
+    /// <summary>What draws the dark of the room over what its lights do not reach (<see cref="DarkCover"/>); null before the room is first shown.</summary>
+    public DarkCover? Dark => _darkCover;
+
     /// <summary>
     /// Whether the room is dark to play: its version says so (<see cref="RoomVersion.Dark"/>), or a layer that is on
     /// darkens it (<see cref="RoomLayer.Darkens"/>). In a dark room a place is lit only within a light.
@@ -3066,6 +3072,16 @@ public partial class Room : Node2D, ITriggerTarget
             if (ShownTurn is { } turned && turned.Turns(roomObject))
                 EntityNode.Show(roomObject, turned.Turned(roomObject.Position));
         }
+
+        // The dark of a dark room is drawn over what of it is on the display, but for what its lights reach: the same
+        // dark and the same lights play asks of.
+        if (_darkCover is null)
+        {
+            _darkCover = new DarkCover();
+            AddChild(_darkCover);
+        }
+
+        _darkCover.Cover(IsDark ? DarkCover.Unlit(display, Lights) : [], Session.Definition.DarkRoomColour);
 
         // What is said over play stands above whoever says it, where they are shown.
         foreach (SpokenLine line in _spoken)
