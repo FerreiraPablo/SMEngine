@@ -34,6 +34,17 @@ public partial class RoomExit : Node2D
     [Export]
     public Vector2I ArrivalOffset { get; set; }
 
+    /// <summary>
+    /// The action whose press enters it, by name; empty for one entered by touch. One entered by a press is taken on
+    /// purpose: by a player standing in it, in control and on the ground, at a new press of the action, as a door drawn
+    /// behind the room is. It is no way out to what walks into it, and no wall to the room's creatures and shots.
+    /// </summary>
+    [Export]
+    public string EnteredBy { get; set; } = "";
+
+    /// <summary>Whether it is entered by a press (<see cref="EnteredBy"/>) and not by touch.</summary>
+    public bool IsEnteredByPress => EnteredBy.Length > 0;
+
     /// <summary>The region of the room the exit covers.</summary>
     public PixelRect Area => Region.Of(this, Size);
 

@@ -114,4 +114,7 @@ public sealed partial class ProjectileData
 
     /// <summary>What it leaves behind when it is destroyed.</summary>
     public DropTableData? Drops { get; set; }
+
+    /// <summary>The light it carries, as a thrown flare lights where it lies; none for one that carries none.</summary>
+    public LightData? Light { get; set; }
 }

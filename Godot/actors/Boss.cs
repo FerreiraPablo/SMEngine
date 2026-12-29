@@ -26,6 +26,25 @@ public abstract partial class Boss : Enemy
     [Export]
     public virtual string VictoryMusic { get; set; } = "";
 
+    /// <summary>
+    /// Whether its fight is under way: from when it says the fight begins (<see cref="BeginFight"/>) until it says it
+    /// is over (<see cref="EndFight"/>) or it dies. What is shown over play reads it, as the bar of its health does
+    /// (<see cref="World.Room.BossFought"/>).
+    /// </summary>
+    public virtual bool IsFought { get; protected set; }
+
+    /// <summary>
+    /// The health at which each of its stages begins, for what shows its health to mark; none for a boss of one
+    /// stage, or whose stages are not by its health.
+    /// </summary>
+    public virtual IReadOnlyList<int> StageMarks => [];
+
+    /// <summary>Its fight begins: it is the boss being fought from now.</summary>
+    protected virtual void BeginFight() => IsFought = true;
+
+    /// <summary>Its fight is over, for a boss that stays where it is after it: one that dies is fought no longer by its death.</summary>
+    protected virtual void EndFight() => IsFought = false;
+
     /// <summary>Asks for the fight's music, where it is named.</summary>
     protected virtual void AskFightMusic() => AskMusic(FightMusic);
 

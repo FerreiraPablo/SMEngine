@@ -37,6 +37,44 @@ public sealed class StandInBossChecks
         Expect.Equal(45, placed.Y.Whole);
     }
 
+    /// <summary>The bar of a boss's health shows from its fight's start to its death, filled by the health it has left, with its stages marked.</summary>
+    [Check]
+    public void TheBarOfABosssHealthShowsWhileItIsFoughtWithItsStagesMarked()
+    {
+        using var world = new StandInWorld(OpenRoom).StartAt(24, 72);
+        world.Assets.With("boss.json", """{ "health": 100, "contact_damage": 0 }""");
+        var boss = world.Place(new StandInBoss { Name = "Boss", DataFile = "boss.json" }, 200, 40);
+        world.Setup();
+        var bar = new Engine.Ui.BossBar { Size = new Godot.Vector2I(80, 4) };
+        try
+        {
+            bar.Refresh(world.Room);
+            Expect.False(bar.Visible, "before its fight begins no bar shows");
+            Expect.Equal(null, world.Room.BossFought);
+
+            world.Step(StandInBoss.IntroUpdates);
+            bar.Refresh(world.Room);
+            Expect.True(bar.Visible);
+            Expect.True(ReferenceEquals(boss, bar.Shown));
+            Expect.Equal(80, bar.FilledPixels);
+            Expect.Equal("40", string.Join(",", bar.MarkPixels));
+
+            Collider part = boss.GetChildren().OfType<Collider>().First(collider => collider.Role == ColliderRole.Hurtbox);
+            boss.TakeHit(new Hit(99, HitSide.Player, new HitKind("beam")), part);
+            bar.Refresh(world.Room);
+            Expect.Equal(1, bar.FilledPixels);
+
+            boss.TakeHit(new Hit(60, HitSide.Player, new HitKind("beam")), part);
+            world.Step(120);
+            bar.Refresh(world.Room);
+            Expect.False(bar.Visible, "its fight over, the bar is gone");
+        }
+        finally
+        {
+            bar.Free();
+        }
+    }
+
     [Check]
     public void ABossGoesThroughItsIntroItsFightAndADeathThatPlaysOut()
     {
@@ -107,8 +145,15 @@ public partial class StandInBoss : Boss
     /// <inheritdoc/>
     protected override void Behave() => _stages?.Step();
 
+    /// <inheritdoc/>
+    /// <remarks>Its second stage begins at half its health.</remarks>
+    public override IReadOnlyList<int> StageMarks => [50];
+
     private sealed class Fighting : State<StandInBoss>
     {
+        /// <inheritdoc/>
+        public override void Enter(StandInBoss owner) => owner.BeginFight();
+
         /// <inheritdoc/>
         public override State<StandInBoss> Step(StandInBoss owner) =>
             owner._dying ? new Pause<StandInBoss>(DeathWait, () => new Ending(), "Dying") : this;

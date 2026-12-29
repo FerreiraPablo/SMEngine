@@ -112,6 +112,90 @@ public sealed class HoldChecks
         Expect.False(hold.Holds);
         Expect.False(world.Player.State is HeldState);
     }
+
+    /// <summary>A hold that names its struggle's actions counts a new press of those alone.</summary>
+    [Check]
+    public void AHoldThatNamesItsStruggleCountsOnlyThoseActions()
+    {
+        var hold = new Hold { StrugglesToBreak = 2, StruggleActions = [GameAction.Jump] };
+        using var world = WorldWith(out _, hold);
+        hold.Take(world.Player);
+
+        Expect.True(hold.Step(new GameInput([GameAction.Left], [GameAction.Left])));
+        Expect.True(hold.Step(new GameInput([GameAction.Left], [GameAction.Left])));
+        Expect.True(hold.Holds, "the four ways are no struggle against it");
+        Expect.True(hold.Step(new GameInput([GameAction.Jump], [GameAction.Jump])));
+        Expect.False(hold.Step(new GameInput([GameAction.Jump], [GameAction.Jump])));
+    }
+
+    /// <summary>
+    /// Held by two, the player struggles against one at a time, the first that took them, and is given control back
+    /// only as the last lets go.
+    /// </summary>
+    [Check]
+    public void HeldBySeveralThePlayerStrugglesAgainstOneAtATimeAndIsFreeAsTheLastLetsGo()
+    {
+        var first = new Hold { StrugglesToBreak = 2 };
+        var second = new Hold { StrugglesToBreak = 1 };
+        using var world = WorldWith(out _, first);
+        first.Take(world.Player);
+        second.Take(world.Player);
+        Expect.Equal(2, world.Player.HoldsOnThem);
+        var press = new GameInput([GameAction.Left], [GameAction.Left]);
+
+        Expect.True(first.Step(press));
+        Expect.True(second.Step(press), "the press counted against the first is none against the second");
+        Expect.False(first.Step(press));
+        Expect.True(world.Player.State is HeldState, "the second still has them");
+        Expect.False(second.Step(press));
+        Expect.False(world.Player.State is HeldState);
+        Expect.Equal(0, world.Player.HoldsOnThem);
+    }
+
+    /// <summary>A room object's hold is let go as the object is taken out of the room.</summary>
+    [Check]
+    public void ARoomObjectsHoldIsLetGoAsItLeavesTheRoom()
+    {
+        var hold = new Hold();
+        using var world = new StandInWorld(OpenRoom).StartAt(40, 80);
+        HoldingObject cell = world.Place(new HoldingObject(hold) { Name = "Cell" }, 200, 40);
+        world.Setup();
+        hold.Take(world.Player);
+        Expect.True(world.Player.State is HeldState);
+
+        world.Room.Remove(cell);
+        world.Step(1);
+
+        Expect.False(hold.Holds);
+        Expect.False(world.Player.State is HeldState);
+    }
+
+    /// <summary>Every hold is let go as the player leaves the room it took them in.</summary>
+    [Check]
+    public void EveryHoldIsLetGoAsTheRoomIsLeft()
+    {
+        var hold = new Hold();
+        using var world = WorldWith(out _, hold);
+        hold.Take(world.Player);
+
+        world.Room.Teardown();
+
+        Expect.False(hold.Holds);
+        Expect.Equal(0, world.Player.HoldsOnThem);
+    }
+}
+
+/// <summary>A stand-in room object that keeps a hold on the player.</summary>
+public partial class HoldingObject : Engine.World.RoomObject
+{
+    /// <summary>A stand-in room object whose hold is <paramref name="hold"/>.</summary>
+    public HoldingObject(Hold hold) => NewHold(hold);
+
+    /// <summary>For the engine, which makes nodes with no arguments.</summary>
+    public HoldingObject()
+        : this(new Hold())
+    {
+    }
 }
 
 /// <summary>A stand-in enemy that keeps a hold on the player.</summary>

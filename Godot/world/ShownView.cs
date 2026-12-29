@@ -99,6 +99,15 @@ public sealed class ShownView
 
     private int ScreenOf(int pixel) => Camera.ScreenOf(pixel, Screen);
 
+    /// <summary>The room's own width and height in pixels, where the display shows nothing past them; null for a room kept by its screens.</summary>
+    private (int Width, int Height)? _roomSize;
+
+    /// <summary>Where the room ends across: the end of its last screen, or its own width where it has one.</summary>
+    private int RoomEndAcross => _roomSize?.Width ?? _columns * Screen;
+
+    /// <summary>Where the room ends down: the end of its last screen, or its own height where it has one.</summary>
+    private int RoomEndDown => _roomSize?.Height ?? _rows * Screen;
+
     /// <summary>The size of the standard screen, which the camera's view and every screen of the game is laid out on.</summary>
     public Vector2I Standard { get; }
 
@@ -166,7 +175,7 @@ public sealed class ShownView
     {
         if ((_carriedTop ?? camera.Top + _carriedShift) is not { } top)
             return null;
-        int first = Margin.Y, last = _rows * Screen - Size.Y + Margin.Y;
+        int first = Margin.Y, last = RoomEndDown - Size.Y + Margin.Y;
         return last < first ? (first + last) / 2 : Math.Clamp(top, first, last);
     }
 
@@ -229,12 +238,18 @@ public sealed class ShownView
     /// says of how the room is shown (<see cref="IShownRules"/>), asked as the display is placed; null for a room with
     /// nothing to say.
     /// </summary>
-    public void EnterRoom(IScrollCells cells, int columns, int rows, bool viewOnly, IShownRules? rules)
+    /// <param name="cells">How each of the room's screens lets the view in.</param>
+    /// <param name="columns">How many screens across the room is.</param>
+    /// <param name="rows">How many screens down the room is.</param>
+    /// <param name="viewOnly">Whether the room is a framed shot.</param>
+    /// <param name="rules">What the game says of how the room is shown; null for nothing.</param>
+    /// <param name="ownSize">The room's own width and height in pixels, where the camera's view is kept inside them (<see cref="Camera.EnterRoom"/>): the display shows nothing past them either. Null for a room kept by its screens.</param>
+    public void EnterRoom(IScrollCells cells, int columns, int rows, bool viewOnly, IShownRules? rules, (int Width, int Height)? ownSize = null)
     {
         ArgumentNullException.ThrowIfNull(cells);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(columns);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(rows);
-        (_cells, _columns, _rows, _viewOnly, _rules) = (cells, columns, rows, viewOnly, rules ?? Plain);
+        (_cells, _columns, _rows, _viewOnly, _rules, _roomSize) = (cells, columns, rows, viewOnly, rules ?? Plain, ownSize);
         _placed = false;
         (_carriedTop, _carriedShift, _carryLeft) = (null, null, 0);
     }
@@ -406,13 +421,13 @@ public sealed class ShownView
         int middleRow = ScreenOf(view.Top + view.Height / 2);
         (int acrossTop, int acrossBottom) = _rules.AcrossFromMiddleRow ? (middleRow, middleRow) : (top, bottom);
         Stretch across = Run(view.Left, view.Left + view.Width, left, right, _columns, column => AnyOpen(column, acrossTop, acrossBottom, across: true),
-            last => (last + 1) * Screen, column => AnyPriority(column, shownTop, shownBottom, across: true));
+            last => Math.Min((last + 1) * Screen, RoomEndAcross), column => AnyPriority(column, shownTop, shownBottom, across: true));
         // In a room that hides what lies below the camera's rest, a screen counts down only in the column the camera
         // itself checks as it goes down: the view goes no lower than that column lets it, whatever the columns beside
         // it under the view let them (#4091).
         Stretch down = Run(view.Top, view.Top + view.Height, top, bottom, _rows,
             row => _rules.HidesBelowViewRest ? IsOpen(checkedColumn, row) : AnyOpen(row, left, right, across: false),
-            last => !_rules.HidesBelowViewRest ? (last + 1) * Screen
+            last => !_rules.HidesBelowViewRest ? Math.Min((last + 1) * Screen, RoomEndDown)
                 : last * Screen + (Cells.Read(checkedColumn, last) == ScreenScroll.OpenAlignedToTop ? 0 : lowerRest) + view.Height,
             row => AnyPriority(row, shownLeft, shownRight, across: false));
 

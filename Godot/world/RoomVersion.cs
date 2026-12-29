@@ -88,4 +88,12 @@ public partial class RoomVersion : Resource
     /// </summary>
     [Export]
     public bool Lit { get; set; }
+
+    /// <summary>
+    /// Whether this version of the room is dark to play (<see cref="Room.IsDark"/>): a place of it is lit only within the
+    /// reach of a light something carries, and an enemy does not see a player no light reaches. How dark it is shown
+    /// is not this, and is never read by play.
+    /// </summary>
+    [Export]
+    public bool Dark { get; set; }
 }

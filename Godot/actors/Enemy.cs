@@ -1093,6 +1093,10 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
         if (IsDead)
             return HitResult.Ignored;
 
+        // A hit of a kind that severs a tether of its on the player severs it, whatever else becomes of the hit.
+        foreach (Tether tether in _tethersOnPlayer)
+            tether.TakeHit(hit);
+
         // A hit its reaction lets pass takes no notice of it, whatever state it is in.
         Reaction reaction = ReactionTo(hit, part);
 
@@ -1465,11 +1469,30 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
         return hold;
     }
 
-    /// <summary>Lets go of every hold it has on the player.</summary>
+    /// <summary>The tethers it has on the player, each ended as it dies, is frozen or leaves its room.</summary>
+    private readonly List<Tether> _tethersOnPlayer = [];
+
+    /// <summary>
+    /// Keeps <paramref name="tether"/> as a tether of this enemy's on the player: it is ended, if it ties, as the enemy
+    /// dies, is frozen or leaves its room, and by a hit that lands on the enemy of a kind the tether says severs it.
+    /// Returns the tether.
+    /// </summary>
+    /// <param name="tether">The tether, which ties no one yet.</param>
+    /// <returns>The same tether, kept.</returns>
+    protected virtual Tether NewTether(Tether tether)
+    {
+        ArgumentNullException.ThrowIfNull(tether);
+        _tethersOnPlayer.Add(tether);
+        return tether;
+    }
+
+    /// <summary>Lets go of every hold it has on the player, and ends every tether.</summary>
     protected virtual void LetGoOfAll()
     {
         foreach (Hold hold in _holdsOnPlayer)
             hold.LetGo();
+        foreach (Tether tether in _tethersOnPlayer)
+            tether.End();
     }
 
     /// <summary>

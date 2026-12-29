@@ -68,6 +68,32 @@ public partial class PlayerMedium : Resource
     [Export]
     public int PictureHold { get; set; }
 
+    /// <summary>
+    /// Move values that stand in place of a state's own while the player can do something, in the order written: what
+    /// they must be able to do, and the values by the state's name (<see cref="Engine.Values.PlayerMediumData.MovesWith"/>).
+    /// </summary>
+    public List<(string Ability, Dictionary<string, MoveValues> Moves)> MovesWith { get; } = [];
+
+    /// <summary>
+    /// The move values of the state named <paramref name="state"/> for a player who has <paramref name="inventory"/>:
+    /// those of the first thing they can do that gives the state values of its own (<see cref="MovesWith"/>), or the
+    /// state's own.
+    /// </summary>
+    /// <param name="state">The name, as <see cref="PlayerState.RunningMoves"/>.</param>
+    /// <param name="inventory">What the player has, and so can do.</param>
+    /// <exception cref="InvalidOperationException">The medium has no move values for that state.</exception>
+    public MoveValues MovesFor(string state, Inventory inventory)
+    {
+        ArgumentNullException.ThrowIfNull(inventory);
+        foreach ((string ability, Dictionary<string, MoveValues> moves) in MovesWith)
+        {
+            if (inventory.Can(ability) && moves.TryGetValue(state, out MoveValues? with))
+                return with;
+        }
+
+        return MovesFor(state);
+    }
+
     /// <summary>The move values of the state named <paramref name="state"/>.</summary>
     /// <param name="state">The name, as <see cref="PlayerState.RunningMoves"/>.</param>
     /// <exception cref="InvalidOperationException">The medium has no move values for that state.</exception>
@@ -97,7 +123,9 @@ public partial class PlayerMedium : Resource
             KnockbackUpSpeed = KnockbackUpSpeed, PictureHold = PictureHold,
         };
         foreach ((string state, MoveValues values) in Moves)
-            copy.Moves[state] = new MoveValues { Acceleration = values.Acceleration, TopSpeed = values.TopSpeed, Deceleration = values.Deceleration };
+            copy.Moves[state] = values.Copied();
+        foreach ((string ability, Dictionary<string, MoveValues> moves) in MovesWith)
+            copy.MovesWith.Add((ability, moves.ToDictionary(move => move.Key, move => move.Value.Copied())));
         foreach ((string name, double speed) in Speeds)
             copy.Speeds[name] = speed;
         return copy;
@@ -145,7 +173,9 @@ public partial class PlayerMedium : Resource
         medium.BoostedJumpSpeed = data.BoostedJumpSpeed ?? medium.JumpSpeed;
         medium.BoostedWallJumpSpeed = data.BoostedWallJumpSpeed ?? medium.WallJumpSpeed;
         foreach ((string state, MoveData values) in data.Moves)
-            medium.Moves[state] = new MoveValues { Acceleration = values.Acceleration, TopSpeed = values.TopSpeed, Deceleration = values.Deceleration };
+            medium.Moves[state] = MoveValues.From(values);
+        foreach ((string ability, Dictionary<string, MoveData> moves) in data.MovesWith ?? [])
+            medium.MovesWith.Add((ability, moves.ToDictionary(move => move.Key, move => MoveValues.From(move.Value))));
         foreach ((string speed, double value) in data.Speeds ?? [])
             medium.Speeds[speed] = value;
         if (data.PictureHold is { } hold)

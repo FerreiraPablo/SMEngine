@@ -12,6 +12,26 @@ namespace Engine.World;
 public sealed record RoomEntry(string EntryPoint, PixelVelocity Velocity, Facing Facing)
 {
     /// <summary>
+    /// The arrival of the player in the room <paramref name="to"/> is of, having left the room they are in by
+    /// <paramref name="from"/>: at the exit led to, with the speed and the facing they have. Through an edge of a
+    /// world joined by where its rooms lie (<see cref="JoinedEdge"/>) they arrive at the same place along the edge,
+    /// and not at one place of the exit's.
+    /// </summary>
+    /// <param name="session">The game, whose player it is and whose world knows the exits.</param>
+    /// <param name="from">The exit they left by, in the room they are still in.</param>
+    /// <param name="to">The exit it leads to.</param>
+    /// <returns>How they arrive.</returns>
+    public static RoomEntry Through(Core.GameSession session, ExitRef from, ExitRef to)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        Actors.Player player = session.Player;
+        var entry = new RoomEntry(to.Exit, player.Velocity, player.Facing);
+        return session.Definition.JoinsRoomsByPlace && session.WorldIndex.Exit(from) is JoinedEdge left && session.WorldIndex.Exit(to) is JoinedEdge reached
+            ? entry with { At = reached.ArrivalFrom(left, player.Position, player.BodyRect) }
+            : entry;
+    }
+
+    /// <summary>
     /// The place in the room the player arrives at, for an arrival by no way in: a demonstration that begins in the
     /// middle of a room. Null for an arrival at <see cref="EntryPoint"/>.
     /// </summary>

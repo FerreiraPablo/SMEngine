@@ -41,6 +41,8 @@ public sealed class Mover
     public MoveResult MoveAcross(
         Collider body, Pixels distance, MoveOptions options, Pixels? triedAs = null, Facing? stillToward = null, Facing? feltToward = null)
     {
+        if (options.KeptWithin is { } kept && Allowed(body.CollisionOwner.Position.X, distance, kept.Left, kept.Right) is { } allowed)
+            return Tethered(MoveAcross(body, allowed, options with { KeptWithin = null }, triedAs, stillToward, feltToward));
         if (options.Tries == WayTried.WhereItEnds)
             return MoveWhereItEnds(body, distance, triedAs ?? distance, options, across: true, stillToward is { } way ? way == Facing.Left : null,
                 feltToward is { } felt ? felt == Facing.Left : null);
@@ -105,6 +107,8 @@ public sealed class Mover
     /// </param>
     public MoveResult MoveDown(Collider body, Pixels distance, MoveOptions options, bool stillUp = false)
     {
+        if (options.KeptWithin is { } kept && Allowed(body.CollisionOwner.Position.Y, distance, kept.Top, kept.Bottom) is { } allowed)
+            return Tethered(MoveDown(body, allowed, options with { KeptWithin = null }, stillUp));
         if (options.Tries == WayTried.WhereItEnds)
             return MoveWhereItEnds(body, distance, distance, options, across: false, stillUp ? true : null);
         ICollisionOwner owner = body.CollisionOwner;
@@ -139,6 +143,31 @@ public sealed class Mover
         owner.Position = owner.Position with { Y = target };
         return MoveResult.Free(distance);
     }
+
+    /// <summary>
+    /// How far of a move along one way a mover kept within a stretch of pixels may go, where that is less than the move:
+    /// up to the stretch's last pixel that way, and nowhere for a mover at or beyond it.
+    /// </summary>
+    /// <param name="at">Where the mover is, along the way.</param>
+    /// <param name="distance">The move.</param>
+    /// <param name="first">The first pixel of the stretch it is kept within.</param>
+    /// <param name="end">The pixel after the stretch's last.</param>
+    /// <returns>The shorter move; null for a move that ends within the stretch, or goes toward it, which is not shortened.</returns>
+    private static Pixels? Allowed(Pixels at, Pixels distance, int first, int end)
+    {
+        if (distance.IsZero)
+            return null;
+        int ends = (at + distance).Whole;
+        if (distance.IsNegative)
+            return ends >= first ? null : at.Whole <= first ? Pixels.Zero : Pixels.FromWhole(first) - at;
+        int last = end - 1;
+        return ends <= last ? null : at.Whole >= last ? Pixels.Zero : Pixels.FromWhole(last) - at;
+    }
+
+    /// <summary>A move shortened by what its mover is kept within, as it went: stopped by that, unless something of the room stopped it sooner.</summary>
+    /// <param name="shortened">How the shorter move went.</param>
+    /// <returns>The same, said to be stopped by the tether where nothing else stopped it.</returns>
+    private static MoveResult Tethered(MoveResult shortened) => shortened.Blocked ? shortened : shortened with { Blocked = true, StoppedByTether = true };
 
     /// <summary>
     /// Moves a body along one axis, trying the move only where it would end (<see cref="WayTried.WhereItEnds"/>).

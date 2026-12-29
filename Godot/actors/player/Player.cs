@@ -26,8 +26,12 @@ namespace Engine.Actors;
 /// </remarks>
 [ModKind("player")]
 [ModOverridable]
-public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCode, INamesModCode
+public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCode, INamesModCode, IGivesLight
 {
+    /// <summary>The pixels the light the player carries reaches, about their place (<see cref="PlayerValues.Light"/>); null while they carry none, or have not the ability it needs.</summary>
+    public virtual PixelRect? Lit =>
+        Values.Light is { } light && (light.Needs is not { Length: > 0 } needs || Inventory.Can(needs)) ? IGivesLight.Box(Position, light) : null;
+
     /// <inheritdoc/>
     (ContentLibrary Content, string File)? INamesModCode.CodeFor(string kind) =>
         _room is not null && _values?.States is { } states && states.TryGetValue(kind, out string? file) ? (_room.Content, file) : null;
@@ -665,14 +669,55 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     {
         if (clearsWay)
             ClearWay(distance, Pixels.Zero);
-        return Noted(Room.Mover.MoveAcross(Body, distance, options, triedAs, stillToward, feltToward));
+        return Noted(Room.Mover.MoveAcross(Body, distance, Tied(options), triedAs, stillToward, feltToward));
     }
 
     /// <summary>Moves the player's body down through the room's mover, upward when the distance is negative (<see cref="MoveBodyAcross"/>).</summary>
     /// <param name="distance">How far, upward when less than nothing.</param>
     /// <param name="options">How the body meets terrain and solids, as <see cref="BodyMoves"/>.</param>
     /// <returns>How the move went.</returns>
-    public virtual MoveResult MoveBodyDown(Pixels distance, MoveOptions options) => Noted(Room.Mover.MoveDown(Body, distance, options));
+    public virtual MoveResult MoveBodyDown(Pixels distance, MoveOptions options) => Noted(Room.Mover.MoveDown(Body, distance, Tied(options)));
+
+    /// <summary>The tethers that tie the player now, in the order they tied them (<see cref="Components.Tether"/>).</summary>
+    private readonly List<Tether> _tiedBy = [];
+
+    /// <summary>How many tethers tie the player now.</summary>
+    public virtual int TethersOnThem => _tiedBy.Count;
+
+    /// <summary>Notes that <paramref name="tether"/> has tied the player.</summary>
+    /// <param name="tether">The tether, which has just tied them.</param>
+    internal virtual void NoteTiedBy(Tether tether) => _tiedBy.Add(tether);
+
+    /// <summary>Notes that <paramref name="tether"/> ties the player no longer.</summary>
+    /// <param name="tether">The tether, which has ended.</param>
+    internal virtual void NoteUntiedBy(Tether tether) => _tiedBy.Remove(tether);
+
+    /// <summary>
+    /// The pixels the player's place is kept within by the tethers that tie them: what is within every one's limit,
+    /// which is nothing where two leave nothing between them; null while none ties them.
+    /// </summary>
+    public virtual PixelRect? TetherLimit
+    {
+        get
+        {
+            if (_tiedBy.Count == 0)
+                return null;
+            PixelRect within = _tiedBy[0].Limit;
+            for (int index = 1; index < _tiedBy.Count; index++)
+            {
+                PixelRect limit = _tiedBy[index].Limit;
+                int left = Math.Max(within.Left, limit.Left), top = Math.Max(within.Top, limit.Top);
+                within = new PixelRect(left, top, Math.Max(0, Math.Min(within.Right, limit.Right) - left), Math.Max(0, Math.Min(within.Bottom, limit.Bottom) - top));
+            }
+
+            return within;
+        }
+    }
+
+    /// <summary>A move's options with what the player's tethers keep them within, for a move of their body.</summary>
+    /// <param name="options">How the move meets terrain and solids.</param>
+    /// <returns>The same options while nothing ties them; otherwise those kept within the tethers' limit.</returns>
+    protected virtual MoveOptions Tied(MoveOptions options) => TetherLimit is { } limit ? options with { KeptWithin = limit } : options;
 
     /// <summary>
     /// Whether something of the game's keeps the player in the state they are in on this update, whatever their
@@ -717,7 +762,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
         if (IsFalling && IsStoppedOutrightAcross(distance))
             return (Noted(new MoveResult(Pixels.Zero, true, true, null)), Position);
 
-        return (Noted(Room.Mover.TryAcross(Body, distance, options, out PixelPosition rest)), rest);
+        return (Noted(Room.Mover.TryAcross(Body, distance, Tied(options), out PixelPosition rest)), rest);
     }
 
     /// <summary>
@@ -751,7 +796,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
         if (shapedAs is null && !distance.IsZero && IsFalling && IsStoppedOutrightBelow(distance))
             return (Noted(new MoveResult(Pixels.Zero, true, true, null)), Position);
 
-        return (Noted(Room.Mover.TryDown(Body, distance, options, out PixelPosition rest, shapedAs, stillUp)), rest);
+        return (Noted(Room.Mover.TryDown(Body, distance, Tied(options), out PixelPosition rest, shapedAs, stillUp)), rest);
     }
 
     /// <summary>
@@ -905,6 +950,29 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     /// </summary>
     public virtual PlayerMedium Medium => _medium ??= FindMedium();
 
+    /// <summary>Whether the player's head is under the room's liquid, whatever their equipment makes of it.</summary>
+    public virtual bool HeadIsInLiquid => Room.Liquid is { } liquid && IsIn(liquid, Head);
+
+    /// <summary>The rules of the player's amounts that have been applied, each by what it says, with the count it keeps.</summary>
+    private readonly Dictionary<AmountRuleData, AmountRule> _amountRules = [];
+
+    /// <summary>
+    /// Applies the rules by which the player's amounts drain and fill (<see cref="PlayerValues.AmountRules"/>), each
+    /// once, in the order written: as their movement of the update is settled, before the room's ongoing damage is
+    /// taken, and not on an update their state holds the room still.
+    /// </summary>
+    protected virtual void ApplyAmountRules()
+    {
+        if (Values.AmountRules is not { } rules)
+            return;
+        foreach (AmountRuleData data in rules)
+        {
+            if (!_amountRules.TryGetValue(data, out AmountRule? rule))
+                _amountRules[data] = rule = new AmountRule(data);
+            rule.Step(this);
+        }
+    }
+
     /// <summary>Whether the player's feet are in the room's liquid, whatever their equipment makes of it.</summary>
     public virtual bool FeetAreInLiquid => Room.Liquid is { } liquid && IsIn(liquid, Feet);
 
@@ -932,10 +1000,45 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     /// <summary>Whether the top of the player's body is in a liquid that hinders them.</summary>
     public virtual bool IsWhollyInLiquid => HinderingLiquid(Head) is not null;
 
-    /// <summary>The move values of the state named <paramref name="state"/>, in the medium the player is in.</summary>
+    /// <summary>
+    /// The move values of the state named <paramref name="state"/>, in the medium the player is in: those that stand
+    /// while they can do something, where the medium has any for it (<see cref="PlayerMedium.MovesWith"/>).
+    /// </summary>
     /// <param name="state">The name of the move values, as <see cref="PlayerState.RunningMoves"/>.</param>
     /// <returns>The values.</returns>
-    public virtual MoveValues Moves(string state) => Medium.MovesFor(state);
+    public virtual MoveValues Moves(string state) => Medium.MovesFor(state, Inventory);
+
+    /// <summary>
+    /// The way the ground under the player's feet falls: 1 where it falls away to the right, -1 where it falls away to
+    /// the left, and 0 on level ground, in the air, and where no sloped ground lies under them. It is told by the
+    /// ground under the two edges of their body, as far above and below their feet as a body of their width climbs.
+    /// </summary>
+    /// <returns>The way it falls.</returns>
+    public virtual int GroundFallsToward()
+    {
+        PixelRect body = BodyRect;
+        int reach = body.Width * Values.ClimbPerPixel;
+        if (!Room.Terrain.HasSlopeIn(new PixelRect(body.Left, body.Bottom - reach, body.Width, (2 * reach) + 1)))
+            return 0;
+        return GroundRowNear(body.Left, body.Bottom, reach) is { } left && GroundRowNear(body.Right - 1, body.Bottom, reach) is { } right ? Math.Sign(right - left) : 0;
+    }
+
+    /// <summary>The highest row of solid ground in the column <paramref name="x"/> within <paramref name="reach"/> rows of <paramref name="row"/> that has clear air above it; null for none.</summary>
+    /// <param name="x">The column, in the room's pixels.</param>
+    /// <param name="row">The row the feet rest above.</param>
+    /// <param name="reach">How many rows above and below it are looked at.</param>
+    /// <returns>The row; null for none.</returns>
+    protected virtual int? GroundRowNear(int x, int row, int reach)
+    {
+        bool Solid(int y) => Room.Terrain.IsSolidIn(new PixelRect(x, y, 1, 1), SlopeTreatment.Climb);
+        for (int y = row - reach; y <= row + reach; y++)
+        {
+            if (Solid(y) && !Solid(y - 1))
+                return y;
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// The heading a weapon's shot leaves along, for a player who aims by any angle; none, as a plain player gives, for one
@@ -1221,7 +1324,10 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
         // its own values is switched (#4859): they are read again, as they now are.
         if (Room.Content.Layings != _valuesLaying)
             ReadDataFile(Room.Content);
-        _input = input;
+
+        // The conditions they are in change what their input asks, and are counted, here and nowhere else.
+        _input = Conditions.Applied(input);
+        Conditions.Step();
         _playedNow = true;
         OnUpdateBegun();
         AimAsUpdateBegan = Aim;
@@ -1260,6 +1366,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
         TakeJumpBuffer();
         _dashStored = _dashStored.Stepped();
         _ledgeGrace = _ledgeGrace.Stepped();
+        _dodgeWait = _dodgeWait.Stepped();
         BeforeState();
 
         // A state that moves the player before the enemies act moves them now; a throw, or what else moves them in its
@@ -1442,9 +1549,14 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
         Splash();
         OnMovementSettled();
         if (roomHeldStill)
+        {
             _addedOngoing = 0;
+        }
         else
+        {
+            ApplyAmountRules();
             TakeOngoingDamage();
+        }
     }
 
     /// <summary>Whether a state said, on this update, that the player came down onto ground.</summary>
@@ -1548,10 +1660,73 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     /// <returns>The swing; null for none.</returns>
     protected virtual PlayerState? SwingAsked(PlayerState current)
     {
-        if (Values.Swing is not { Action.Length: > 0 } swing || IsInputLockedFromState || current is not (StandingState or RunningState))
+        if (Values.Swing is null && Values.Swings is null)
             return null;
-        return _input.WasPressed(new GameAction(swing.Action)) && HasWhatItNeeds(swing.Needs ?? "") ? SwingingState.Of(this) : null;
+        CountSwingActionsHeld();
+        if (IsInputLockedFromState)
+            return null;
+        bool onGround = current is StandingState or RunningState;
+        bool inAir = !onGround && current.InControl && !IsOnGround;
+        foreach (SwingData swing in SwingsInOrder())
+        {
+            if (swing.Action.Length == 0 || !(swing.InAir == true ? inAir : onGround) || !HasWhatItNeeds(swing.Needs ?? ""))
+                continue;
+            (int held, int letGoAfter) = _swingActions[swing.Action];
+            bool asked = swing.Asked switch
+            {
+                SwingAsk.Tapped => letGoAfter > 0 && (swing.HeldUpdates is not { } most || letGoAfter < most),
+                SwingAsk.Held => held > 0 && held == (swing.HeldUpdates ?? 1),
+                _ => held == 1,
+            };
+            if (asked)
+                return SwingingState.Of(this, swing);
+        }
+
+        return null;
     }
+
+    /// <summary>The player's swings in the order they are asked: the plain one, then the named ones as written.</summary>
+    /// <returns>The swings; none for a player with none.</returns>
+    protected virtual IEnumerable<SwingData> SwingsInOrder()
+    {
+        if (Values.Swing is { } plain)
+            yield return plain;
+        if (Values.Swings is { } named)
+        {
+            foreach (SwingData swing in named.Values)
+                yield return swing;
+        }
+    }
+
+    /// <summary>
+    /// For each action a swing is asked by: how many updates it has been held since it was last pressed, this one
+    /// counted, and, on the update it is let go, how many it had been held.
+    /// </summary>
+    private readonly Dictionary<string, (int Held, int LetGoAfter)> _swingActions = [];
+
+    /// <summary>Counts this update's holding of each action a swing is asked by.</summary>
+    protected virtual void CountSwingActionsHeld()
+    {
+        foreach (SwingData swing in SwingsInOrder())
+        {
+            if (swing.Action.Length > 0)
+                _swingActions.TryAdd(swing.Action, (0, 0));
+        }
+
+        foreach (string name in _swingActions.Keys.ToArray())
+        {
+            var action = new GameAction(name);
+            int before = _swingActions[name].Held;
+            int held = _input.WasPressed(action) ? 1 : before > 0 && _input.IsHeld(action) ? before + 1 : 0;
+            _swingActions[name] = (held, held == 0 ? before : 0);
+        }
+    }
+
+    /// <summary>The updates left before the player may dodge again (<see cref="PlayerValues.DodgeWaitUpdates"/>).</summary>
+    private Countdown _dodgeWait;
+
+    /// <summary>Whether the player waits out a dodge just made, and may not dodge.</summary>
+    public virtual bool WaitsToDodge => _dodgeWait.IsRunning;
 
     /// <summary>Whether the player has dodged in the air since they last stood on the ground: one dodge is theirs until they land.</summary>
     private bool _dodgedInAir;
@@ -1571,7 +1746,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
             _dodgedInAir = false;
         if (IsInputLockedFromState || !current.InControl || !_input.WasPressed(new GameAction(action)) || !HasWhatItNeeds(Values.DodgeNeeds ?? ""))
             return null;
-        if (!IsOnGround && _dodgedInAir)
+        if ((!IsOnGround && _dodgedInAir) || WaitsToDodge)
             return null;
         _dodgedInAir = !IsOnGround;
         return DodgingState.Of(this, Facing == Facing.Right ? 1 : -1);
@@ -1765,7 +1940,13 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     {
         State<Player> admitted = Admit(asked);
         if (!ReferenceEquals(admitted, States.Current))
+        {
+            // The wait after a dodge begins as the dodge is left, however it came to be: it is counted down from the
+            // update after.
+            if (State is DodgingState && Values.DodgeWaitUpdates is > 0 and int wait)
+                _dodgeWait = Countdown.Of(wait + 1);
             Leaving(State, (PlayerState)admitted);
+        }
         return admitted;
     }
 
@@ -2111,6 +2292,70 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     /// <summary>Takes hold of the player: they stay where they are put until released.</summary>
     public virtual void Hold() => ChangeState(HeldState.Of(this, State is HeldState held ? held.Was : State));
 
+    /// <summary>The conditions the player is in, made as they are first asked for.</summary>
+    private PlayerConditions? _conditions;
+
+    /// <summary>The conditions the player is in: what is done to them that lasts a while and takes something from them.</summary>
+    public virtual PlayerConditions Conditions => _conditions ??= new PlayerConditions(this);
+
+    /// <summary>Puts the player in the conditions their values give for the kinds <paramref name="hit"/> carries, as it hurts them.</summary>
+    /// <param name="hit">The hit that has hurt them.</param>
+    protected virtual void TakeConditionsOf(Hit hit)
+    {
+        if (Values.HitConditions is not { } given)
+            return;
+        foreach ((string kind, HitConditionData condition) in given)
+        {
+            if (hit.Carries(new HitKind(kind)))
+                Conditions.Begin(condition.Condition, condition.Updates);
+        }
+    }
+
+    /// <summary>The holds that have the player now, in the order they took them (<see cref="Components.Hold"/>).</summary>
+    private readonly List<Hold> _heldBy = [];
+
+    /// <summary>How many holds have the player now.</summary>
+    public virtual int HoldsOnThem => _heldBy.Count;
+
+    /// <summary>Notes that <paramref name="hold"/> has taken the player.</summary>
+    /// <param name="hold">The hold, which has just begun.</param>
+    internal virtual void NoteHeldBy(Hold hold) => _heldBy.Add(hold);
+
+    /// <summary>Notes that <paramref name="hold"/> has let the player go. Returns whether another hold still has them.</summary>
+    /// <param name="hold">The hold, which holds them no longer.</param>
+    /// <returns>True while a hold other than that one has them.</returns>
+    internal virtual bool NoteLetGoBy(Hold hold)
+    {
+        _heldBy.Remove(hold);
+        return _heldBy.Count > 0;
+    }
+
+    /// <summary>
+    /// Whether the player's struggles count against <paramref name="hold"/> now: it is the first of the holds on them
+    /// that can be struggled out of. They struggle against one hold at a time.
+    /// </summary>
+    /// <param name="hold">One of the holds on them.</param>
+    /// <returns>True for the hold their struggles are counted by.</returns>
+    internal virtual bool StrugglesAgainst(Hold hold)
+    {
+        foreach (Hold held in _heldBy)
+        {
+            if (held.StrugglesToBreak > 0)
+                return ReferenceEquals(held, hold);
+        }
+
+        return false;
+    }
+
+    /// <summary>Has every hold on the player let them go, as the room they were taken in is left.</summary>
+    protected internal virtual void BeLetGoByAll()
+    {
+        foreach (Hold hold in _heldBy.ToArray())
+            hold.LetGo();
+        foreach (Tether tether in _tiedBy.ToArray())
+            tether.End();
+    }
+
     /// <summary>
     /// Takes hold of the player as they are: what they were doing is kept beneath the hold, neither left nor played,
     /// with the speed they had, and letting go (<see cref="Release"/>) has them go on in it as though nothing had
@@ -2204,6 +2449,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
         if (State is DyingState)
             return;
         PlayerState from = State;
+        Conditions.EndAll();
         OnDying(from);
 
         // A state whose movement goes on is kept beneath the death, not left, and goes on moving the player; any
@@ -2260,6 +2506,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
         Inventory.Lose(Inventory.Energy, DamageFrom(hit));
         _invincible = Countdown.Of(Values.InvincibleUpdates);
         HurtAt = Room.Session.Clock.Updates;
+        TakeConditionsOf(hit);
         OnHurt(hit, SideOf(hit));
         if (Room.AnswersMoments)
             Room.Happens(RoomMoments.PlayerHurt, hit.SourceName);
@@ -2705,12 +2952,50 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     {
         ArgumentNullException.ThrowIfNull(moves);
         Pixels speed = Velocity.X.Abs();
-        if (Steering == Steering.Steered)
+        if (moves.ChangesOnSlopes)
+            speed = SteeredOverSlopes(speed, moves, WayCarried(heading));
+        else if (Steering == Steering.Steered)
             speed = Gained(speed, moves).Speed;
         else
             speed = SlowedToRest(speed, moves);
         CarryAcross(speed, heading);
     }
+
+    /// <summary>
+    /// A speed after one update on the ground by move values that a slope changes
+    /// (<see cref="MoveValues.ChangesOnSlopes"/>). Steered, it gains up to the top speed, and one already past it loses
+    /// the slowing each update until it is there; unsteered or reversing it slows. Then, moving, it gains the slope's
+    /// share where the player travels down sloped ground, up to the most a slope gives, and loses it where they travel
+    /// up. A player at rest is not set moving by a slope.
+    /// </summary>
+    /// <param name="speed">The speed's size, in pixels an update.</param>
+    /// <param name="moves">The move values of what the player is doing.</param>
+    /// <param name="way">The way the speed carries them.</param>
+    /// <returns>The speed's size.</returns>
+    protected virtual Pixels SteeredOverSlopes(Pixels speed, MoveValues moves, Facing way)
+    {
+        if (Steering != Steering.Steered)
+            speed = SlowedToRest(speed, moves);
+        else if (speed <= moves.Top)
+            speed = Gained(speed, moves).Speed;
+        else
+            speed = speed - moves.Loss < moves.Top ? moves.Top : speed - moves.Loss;
+
+        int falls = GroundFallsToward();
+        if (falls == 0 || speed.IsZero)
+            return speed;
+        if ((way == Facing.Right) != (falls > 0))
+            return speed > moves.SlopeGain ? speed - moves.SlopeGain : Pixels.Zero;
+        if (speed >= moves.SlopeTop)
+            return speed;
+        return speed + moves.SlopeGain > moves.SlopeTop ? moves.SlopeTop : speed + moves.SlopeGain;
+    }
+
+    /// <summary>The way the player's own speed across carries them.</summary>
+    /// <param name="heading">The way the player is headed, reversed while they reverse; null for the way they travel.</param>
+    /// <returns>The way.</returns>
+    protected virtual Facing WayCarried(Facing? heading) =>
+        heading is { } headed ? (Steering == Steering.Reversing ? headed.Opposite() : headed) : Travel;
 
     /// <summary>
     /// Changes the player's own speed across for one update in the air by <paramref name="moves"/>. Only a reversal
@@ -2759,8 +3044,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     /// <param name="heading">The way the player is headed, reversed while they reverse; null for the way they face.</param>
     protected virtual void CarryAcross(Pixels speed, Facing? heading)
     {
-        Facing way = heading is { } headed ? (Steering == Steering.Reversing ? headed.Opposite() : headed) : Travel;
-        Velocity = Velocity.WithX(way.Toward(speed));
+        Velocity = Velocity.WithX(WayCarried(heading).Toward(speed));
     }
 
     /// <summary>Brings the player's own speed across to rest and makes them steered. A dash is left as it is.</summary>
@@ -3645,7 +3929,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     /// <returns>The distance left.</returns>
     public virtual Pixels Slowed(Pixels distance)
     {
-        int halvings = Math.Clamp(SpeedHalvings, 0, MostSpeedHalvings);
+        int halvings = Math.Clamp(SpeedHalvings + Conditions.SpeedHalvings, 0, MostSpeedHalvings);
         return halvings == 0 ? distance : distance.Share(1, 1 << halvings);
     }
 

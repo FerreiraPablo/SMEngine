@@ -92,6 +92,82 @@ public sealed class PlayerPartsChecks
         Expect.Equal(0.5, held.Angle);
     }
 
+    /// <summary>A swing's line is reeled in and paid out by a speed, no further than its limits, and the swing turns on as it did.</summary>
+    [Check]
+    public void ASwingsLineIsReeledInAndPaidOutWithinItsLimits()
+    {
+        var swing = new LineSwing(50, 0.5) { Turning = 0.01 };
+        Expect.Equal(-2.0, swing.Reel(-2, shortest: 47, longest: 60));
+        Expect.Equal(48.0, swing.Length);
+        Expect.Equal(-1.0, swing.Reel(-2, shortest: 47, longest: 60));
+        Expect.Equal(0.0, swing.Reel(-2, shortest: 47, longest: 60));
+        Expect.Equal(47.0, swing.Length);
+        Expect.Equal(0.01, swing.Turning);
+
+        Expect.Equal(10.0, swing.Reel(10, shortest: 47, longest: 60));
+        Expect.Equal(3.0, swing.Reel(10, shortest: 47, longest: 60));
+        Expect.Equal(60.0, swing.Length);
+
+        // One longer than its limit is not jumped back to it, and is reeled in from where it is.
+        Expect.Equal(0.0, swing.Reel(1, shortest: 10, longest: 40));
+        Expect.Equal(-5.0, swing.Reel(-5, shortest: 10, longest: 40));
+        Expect.Equal(55.0, swing.Length);
+    }
+
+    /// <summary>A line strung between two places is ridden from one toward the other at a speed, and back, and no further than its ends.</summary>
+    [Check]
+    public void ALineBetweenTwoPlacesIsRiddenFromOneToTheOther()
+    {
+        PixelPosition from = PixelPosition.FromWhole(100, 50), to = PixelPosition.FromWhole(400, 450);
+        var ride = new LineRide(from, to);
+        Expect.Equal(500.0, ride.Length);
+        Expect.Equal(from, ride.Place);
+        Expect.True(ride.IsAtFrom);
+
+        Expect.False(ride.Step(100));
+        Expect.Equal(PixelPosition.FromWhole(160, 130), ride.Place);
+        Expect.False(ride.Step(-50));
+        Expect.Equal(PixelPosition.FromWhole(130, 90), ride.Place);
+        Expect.True(ride.Step(1000));
+        Expect.True(ride.IsAtTo);
+        Expect.Equal(to, ride.Place);
+        Expect.True(ride.Step(-1000));
+        Expect.Equal(from, ride.Place);
+
+        // One who takes hold of it part of the way along begins where they are nearest it.
+        LineRide taken = LineRide.Nearest(from, to, PixelPosition.FromWhole(160, 130));
+        Expect.Equal(100.0, taken.Along);
+        Expect.Equal(0.0, LineRide.Nearest(from, to, PixelPosition.FromWhole(0, 0)).Along);
+        Expect.Throws<ArgumentException>(() => new LineRide(from, from));
+    }
+
+    /// <summary>A line pulls what it holds where that can be pulled, toward where it is held from, and pulls nothing else.</summary>
+    [Check]
+    public void ALinePullsWhatItHoldsThatCanBePulled()
+    {
+        using var room = new StandInRoom(OpenRoom);
+        var hook = new PulledHook { Position = PixelPosition.FromWhole(60, 8) };
+        try
+        {
+            room.World.Register(hook.AddCollider(ColliderRole.Solid, new PixelRect(-4, -4, 8, 8)));
+            var line = new LatchLine(reach: 100, speed: 8);
+            PixelPosition origin = PixelPosition.FromWhole(60, 40);
+            Expect.False(line.Pull(origin, 2));
+            line.Fire(0, -1);
+            while (line.IsOut && !line.IsLatched)
+                line.Extend(room.World, room.Terrain, origin);
+            Expect.True(line.IsLatched);
+
+            Expect.True(line.Pull(origin, 2));
+            Expect.Equal(origin, hook.PulledToward);
+            Expect.Equal(2.0, hook.PulledBy);
+        }
+        finally
+        {
+            hook.Free();
+        }
+    }
+
     /// <summary>A cone of sight sees nothing shut, opens to its widest and no wider, sees what lies within it ahead and nothing behind, and turns no further than its limits.</summary>
     [Check]
     public void AConeOfSightSeesWhatLiesWithinIt()

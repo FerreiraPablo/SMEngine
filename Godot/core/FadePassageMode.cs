@@ -47,7 +47,7 @@ public partial class FadePassageMode : GameMode
             return this;
         ExitRef to = Session.Layout.LeadsTo(_from)
             ?? throw new InvalidOperationException($"The exit {_from} leads nowhere in this world, and was entered all the same.");
-        _playing.ChangeRoom(to.Room, new RoomEntry(to.Exit, Session.Player.Velocity, Session.Player.Facing));
+        _playing.ChangeRoom(to.Room, RoomEntry.Through(Session, _from, to));
         _arrived = true;
         return this;
     }

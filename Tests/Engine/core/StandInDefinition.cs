@@ -38,6 +38,19 @@ public partial class StandInDefinition : GameDefinition
     /// <inheritdoc/>
     public override bool PlacesSounds(GameSession session) => Stereo;
 
+    /// <summary>The words conversations have told the game, in the order told.</summary>
+    public List<string> Told { get; } = [];
+
+    /// <summary>The mode given for a word a conversation tells; null for none, plainly.</summary>
+    public Func<PlayingMode, string, GameMode?>? WhenTold { get; set; }
+
+    /// <inheritdoc/>
+    public override GameMode? ConversationTold(PlayingMode playing, string word)
+    {
+        Told.Add(word);
+        return WhenTold?.Invoke(playing, word);
+    }
+
     /// <summary>Every file of a mod is only look or sound to the stand-in's game, which has no play a mod could change.</summary>
     /// <param name="path">The file's path in its mod, not looked at.</param>
     public override bool IsLookOrSound(string path) => true;

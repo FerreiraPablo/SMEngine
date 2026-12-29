@@ -31,6 +31,12 @@ public static class RoomMoments
     /// </summary>
     public static Moment TriggerUsed { get; } = new("trigger_used");
 
+    /// <summary>
+    /// A rule of the player's has taken the last of an amount (<see cref="Engine.Values.AmountRuleData"/>); by the
+    /// amount's name.
+    /// </summary>
+    public static Moment AmountSpent { get; } = new("amount_spent");
+
     /// <summary>Every one of them.</summary>
-    public static IReadOnlyList<Moment> All { get; } = [RoomEntered, EnemyDied, ItemCollected, PlayerHurt, CueReached, TriggerEntered, TriggerUsed];
+    public static IReadOnlyList<Moment> All { get; } = [RoomEntered, EnemyDied, ItemCollected, PlayerHurt, CueReached, TriggerEntered, TriggerUsed, AmountSpent];
 }

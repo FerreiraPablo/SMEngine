@@ -103,6 +103,34 @@ public sealed class UiChecks
         map.Free();
     }
 
+    /// <summary>A marker the player places is kept in progress and drawn on its cell of the map, one to a cell, until it is taken away; one placed where the map has no cell is not drawn.</summary>
+    [Check]
+    public void AMarkerThePlayerPlacesIsDrawnOnItsCellOfTheMap()
+    {
+        using var assets = MapAssets();
+        Area area = Area.Read(assets.Library, "areas/caves.json");
+        var progress = new Progress();
+        var map = new MapView();
+        map.Present(area, progress, assets.Library, GameText.Read(assets.Library, "languages/english.json"));
+        Expect.Equal(0, map.PlacedMarkersDrawn().Count);
+
+        progress.PlaceMarker("caves", 3, 2, "corridor");
+        progress.PlaceMarker("caves", 3, 2, "save");
+        progress.PlaceMarker("caves", 9, 9, "save");
+        progress.PlaceMarker("elsewhere", 4, 2, "save");
+        Expect.Equal("save", progress.PlacedMarkerAt("caves", 3, 2));
+        Expect.Equal(3, progress.PlacedMarkers.Count);
+        var drawn = map.PlacedMarkersDrawn();
+        Expect.Equal(1, drawn.Count);
+        Expect.Equal(new Vector2I(3, 2), drawn[0].Place);
+        Expect.Equal("save", drawn[0].Shows);
+
+        Expect.True(progress.RemoveMarker("caves", 3, 2));
+        Expect.False(progress.RemoveMarker("caves", 3, 2));
+        Expect.Equal(0, map.PlacedMarkersDrawn().Count);
+        map.Free();
+    }
+
     /// <summary>A marker that names two facts has its first picture with one of them held, and its changed one with both.</summary>
     [Check]
     public void AMarkerChangesItsPictureOnceEveryFactThatChangesItIsHeld()

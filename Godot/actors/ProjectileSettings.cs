@@ -207,6 +207,9 @@ public sealed record ProjectileSettings
     /// <summary>What it may leave when a shot destroys it; null for one that leaves nothing.</summary>
     public DropTable? Drops { get; init; }
 
+    /// <summary>The light it carries (<see cref="World.IGivesLight"/>); null for one that carries none.</summary>
+    public LightData? Light { get; init; }
+
     /// <summary>The settings <paramref name="data"/> writes, each it does not give the plain projectile's.</summary>
     /// <param name="data">The "projectile" part of a shot's or a weapon's data file.</param>
     /// <exception cref="InvalidDataException">They give a size that is not positive, a negative lifetime, or a bounce no projectile makes.</exception>
@@ -253,6 +256,7 @@ public sealed record ProjectileSettings
             EndingSound = data.EndingSound ?? "",
             EndingRumble = data.EndingRumble is { } endingRumble ? Rumble.From(endingRumble) : null,
             Drops = data.Drops is { } drops ? DropTable.From(drops) : null,
+            Light = data.Light,
         };
         if (settings.Width <= 0 || settings.Height <= 0 || settings.LastsUpdates < 0)
             throw new InvalidDataException("A projectile's settings give a size that is not positive or a negative lifetime.");

@@ -17,6 +17,9 @@ public partial class EnemyValues
     /// <summary>The damage it does to the player on contact; zero for none.</summary>
     public int ContactDamage { get; set; }
 
+    /// <summary>Whether it sees the player where no light reaches them (<c>SeesPlayer</c>); none for one that does not.</summary>
+    public bool? SeesInDark { get; set; }
+
     /// <summary>How it answers hits of each kind, each answer by a name of its own, so that a mod may add one or change one by its name; every hit does its full damage when none are given.</summary>
     public Dictionary<string, ReactionData>? Reactions { get; set; }
 

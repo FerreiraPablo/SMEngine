@@ -241,6 +241,8 @@ public static class PlacedSettings
 
         if (type == Variant.Type.Object && of == nameof(MomentRule))
             return new Godot.Collections.Array<MomentRule>(Named<MomentRule>(value, at));
+        if (type == Variant.Type.Object && of == nameof(RoomLayer))
+            return new Godot.Collections.Array<RoomLayer>(Named<RoomLayer>(value, at));
         IReadOnlyList<JsonValue> items = Items(value, at);
         string At(int index) => $"{at}[{index}]";
         return type switch
@@ -361,6 +363,7 @@ public static class PlacedSettings
             RoomVersion => new RoomVersion(),
             RelayRule => new RelayRule(),
             MomentRule => new MomentRule(),
+            RoomLayer => new RoomLayer(),
             _ => throw new InvalidDataException($"holds a {resource.GetType().Name}, which a room's file cannot hold"),
         };
         foreach ((string name, Setting setting) in SettingsOf(resource))
@@ -415,7 +418,7 @@ public static class PlacedSettings
                 return new JsonNull();
             case Variant.Type.Object when value.AsGodotObject() is Condition condition:
                 return Written(condition);
-            case Variant.Type.Array when ItemsOf(setting).Class is nameof(RoomVersion) or nameof(MomentRule):
+            case Variant.Type.Array when ItemsOf(setting).Class is nameof(RoomVersion) or nameof(MomentRule) or nameof(RoomLayer):
                 var named = new JsonObject();
                 foreach (Variant each in value.AsGodotArray())
                 {

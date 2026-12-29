@@ -51,6 +51,13 @@ public sealed record MoveOptions
     /// </summary>
     public bool RestsAgainstSlopes { get; init; }
 
+    /// <summary>
+    /// The pixels the mover's place is kept within, where something ties it (a tether): a move is stopped at the box's
+    /// edge as by a wall, and says so (<see cref="MoveResult.StoppedByTether"/>). A mover already beyond it moves freely
+    /// toward it and not at all from it. None for a move nothing ties.
+    /// </summary>
+    public PixelRect? KeptWithin { get; init; }
+
     /// <summary>Whether solid colliders stop the move, other than those that stand as part of the room.</summary>
     public bool StoppedBySolids { get; init; } = true;
 

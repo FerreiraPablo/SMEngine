@@ -16,7 +16,7 @@ namespace Engine.World;
 /// when it is left; only facts recorded in progress survive. It holds no enemy's or object's behaviour.
 /// </summary>
 [ModKind("room")]
-public partial class Room : Node2D
+public partial class Room : Node2D, ITriggerTarget
 {
     /// <summary>
     /// The name of the area the room is in as authored; empty for a room on no map. Play reads where the world's layout
@@ -230,6 +230,246 @@ public partial class Room : Node2D
     /// <summary>Everything the enemies launched and left that takes its turn so, in the order of their turns: those of the room's count, then the rest.</summary>
     private IEnumerable<IRoomEntity> LaunchedInTurn() => _launched.InTurn().Concat(_uncounted.InTurn());
 
+    /// <summary>The room's layers (<see cref="RoomLayer"/>), each by its name: things and patches of terrain switched together during play. Empty for a room with none.</summary>
+    [Export]
+    public Godot.Collections.Array<RoomLayer> Layers { get; set; } = [];
+
+    /// <summary>The boss whose fight is under way in the room (<see cref="Boss.IsFought"/>), the first of them in their turn; null while none is fought.</summary>
+    public Boss? BossFought => _enemies.OfType<Boss>().FirstOrDefault(boss => boss.IsFought && !boss.IsDead && !_leaving.Contains(boss));
+
+    /// <summary>The thing the player can use where they stand whose prompt is to be shown (<see cref="Trigger.Prompts"/>), the first of them the room has; null while there is none.</summary>
+    public Trigger? PromptedBy => _triggers.FirstOrDefault(trigger => trigger.Prompts(this));
+
+    /// <summary>The words things of the room are saying over play, in the order they began.</summary>
+    private readonly List<SpokenLine> _spoken = [];
+
+    /// <summary>
+    /// Has <paramref name="speaker"/>, a thing of the room, say <paramref name="words"/> while play goes on: they are
+    /// shown above it, following it, for <paramref name="updates"/> updates of the room, as the game says such words
+    /// are shown (<see cref="GameDefinition.SpokenLineFile"/>). Words it was already saying give way to these. It is
+    /// shown and nothing more: nothing of play reads it, and the player keeps control.
+    /// </summary>
+    /// <param name="speaker">The thing that says them, which stands in the room itself.</param>
+    /// <param name="words">The words, by their name in the game's languages.</param>
+    /// <param name="updates">How many updates they are shown for, more than nothing.</param>
+    /// <exception cref="InvalidOperationException">The game names no file that says how such words are shown, or the speaker does not stand in the room.</exception>
+    public void Say(Node2D speaker, string words, int updates)
+    {
+        ArgumentNullException.ThrowIfNull(speaker);
+        ArgumentException.ThrowIfNullOrWhiteSpace(words);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(updates);
+        if (speaker.GetParent() != this)
+            throw new InvalidOperationException($"\"{speaker.Name}\" is to say \"{words}\" in the room \"{Name}\", but does not stand in it.");
+        string file = Session.Definition.SpokenLineFile;
+        if (file.Length == 0)
+            throw new InvalidOperationException("The game's definition names no file that says how the words a thing says over play are shown.");
+        SpokenLineStyleData style = Session.Content.Data<SpokenLineStyleData>(file);
+        StopSaying(speaker);
+        var line = new SpokenLine(speaker, words, Session.Text.Get(words), updates,
+            style.Font.Length > 0 ? Ui.LetterFont.Read(Session.Content, style.Font) : null, style.Rise);
+        _spoken.Add(line);
+        AddChild(line);
+    }
+
+    /// <summary>The words <paramref name="speaker"/> is saying over play, by their name; null while it says none.</summary>
+    /// <param name="speaker">A thing of the room.</param>
+    public string? SaidBy(Node2D speaker) => _spoken.Find(line => line.Speaker == speaker)?.Words;
+
+    /// <summary>Takes away the words <paramref name="speaker"/> is saying over play, if it says any.</summary>
+    /// <param name="speaker">A thing of the room.</param>
+    public void StopSaying(Node2D speaker)
+    {
+        foreach (SpokenLine line in _spoken.Where(line => line.Speaker == speaker).ToArray())
+            Unsay(line);
+    }
+
+    /// <summary>Takes <paramref name="line"/> off the room.</summary>
+    private void Unsay(SpokenLine line)
+    {
+        _spoken.Remove(line);
+        RemoveChild(line);
+        line.QueueFree();
+    }
+
+    /// <summary>Counts an update of the words said over play: those whose time is up are gone, and those whose speaker has left the room.</summary>
+    private void StepSpoken()
+    {
+        foreach (SpokenLine line in _spoken.ToArray())
+        {
+            bool gone = !IsInstanceValid(line.Speaker) || line.Speaker.GetParent() != this || (line.Speaker is IRoomEntity entity && _leaving.Contains(entity));
+            if (gone || --line.UpdatesLeft <= 0)
+                Unsay(line);
+        }
+    }
+
+    /// <summary>
+    /// Whether the room is dark to play: its version says so (<see cref="RoomVersion.Dark"/>), or a layer that is on
+    /// darkens it (<see cref="RoomLayer.Darkens"/>). In a dark room a place is lit only within a light.
+    /// </summary>
+    public bool IsDark => Version is { Dark: true } || Layers.Any(layer => layer.Darkens && _layersOn.Contains(layer.ResourceName));
+
+    /// <summary>
+    /// The lights in the room now, each the box of pixels it reaches (<see cref="IGivesLight"/>): the player's, then
+    /// those of what has been launched, then those of the room's objects. What is drawn of light may read them.
+    /// </summary>
+    public IEnumerable<PixelRect> Lights
+    {
+        get
+        {
+            IEnumerable<IGivesLight> carriers = [Player, .. _projectiles.Where(shot => !_leaving.Contains(shot)), .. _objects.Where(thing => !_leaving.Contains(thing))];
+            return carriers.Select(carrier => carrier.Lit).OfType<PixelRect>().Where(lit => !lit.IsEmpty);
+        }
+    }
+
+    /// <summary>Whether <paramref name="place"/> is lit: the room is not dark, or the place is within a light something of the room carries.</summary>
+    /// <param name="place">A place in the room.</param>
+    public bool IsLit(PixelPosition place) => !IsDark || Lights.Any(lit => lit.Contains(place.X.Whole, place.Y.Whole));
+
+    /// <summary>The things of the room's layers, in the order the room's file gives them: each its layer, its name, and what makes it.</summary>
+    private readonly List<(string Layer, string Name, Func<Node> Make)> _layerPlaces = [];
+
+    /// <summary>The names of the layers that are on.</summary>
+    private readonly HashSet<string> _layersOn = new(StringComparer.Ordinal);
+
+    /// <summary>The things made for each layer that is on, by the layer's name.</summary>
+    private readonly Dictionary<string, List<Node>> _layerMade = new(StringComparer.Ordinal);
+
+    /// <summary>The switches asked for during this update, in the order asked, made as it ends.</summary>
+    private readonly List<(RoomLayer Layer, bool On)> _layerTurns = [];
+
+    /// <summary>
+    /// Gives the room a thing of one of its layers: it is made, by <paramref name="make"/>, each time the layer is
+    /// switched on, and as the room is set up with the layer on. A room built of its file is given each thing that
+    /// names a layer so.
+    /// </summary>
+    /// <param name="layer">The layer's name.</param>
+    /// <param name="name">The thing's name in the room.</param>
+    /// <param name="make">Makes the thing, not yet in the room: something that lives in a room.</param>
+    public void PlaceInLayer(string layer, string name, Func<Node> make)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(layer);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(make);
+        _layerPlaces.Add((layer, name, make));
+    }
+
+    /// <summary>Whether the layer named <paramref name="layer"/> is on. One asked to be switched during this update is as it was until the update ends.</summary>
+    /// <param name="layer">The layer's name.</param>
+    /// <exception cref="InvalidOperationException">The room has no layer of that name.</exception>
+    public bool LayerIsOn(string layer) => _layersOn.Contains(LayerNamed(layer).ResourceName);
+
+    /// <summary>
+    /// Asks for the layer named <paramref name="layer"/> to be switched on or off. The switch is made as the update ends:
+    /// on, its patches are put in place and its things made and added to the room; off, its things are taken out and
+    /// its patches taken back. Asking for what it already is changes nothing.
+    /// </summary>
+    /// <param name="layer">The layer's name.</param>
+    /// <param name="on">Whether it is to be on.</param>
+    /// <exception cref="InvalidOperationException">The room has no layer of that name.</exception>
+    public void TurnLayer(string layer, bool on) => _layerTurns.Add((LayerNamed(layer), on));
+
+    /// <summary>
+    /// The room is told a word, as by a trigger, a switch or a sequence: every layer the word switches off
+    /// (<see cref="RoomLayer.OffAt"/>) and every one it switches on (<see cref="RoomLayer.OnAt"/>) is asked to be, as
+    /// the update ends.
+    /// </summary>
+    /// <param name="what">The word.</param>
+    /// <exception cref="InvalidOperationException">No layer of the room is switched by the word.</exception>
+    public void Triggered(string what)
+    {
+        bool known = false;
+        foreach (RoomLayer layer in Layers)
+        {
+            if (layer.OffAt == what)
+                _layerTurns.Add((layer, false));
+            if (layer.OnAt == what)
+                _layerTurns.Add((layer, true));
+            known |= layer.OffAt == what || layer.OnAt == what;
+        }
+
+        if (!known)
+            throw new InvalidOperationException($"The room \"{Name}\" was told \"{what}\", a word that switches none of its layers.");
+    }
+
+    /// <summary>The room's layer named <paramref name="name"/>.</summary>
+    /// <exception cref="InvalidOperationException">The room has none of that name.</exception>
+    private RoomLayer LayerNamed(string name) =>
+        Layers.FirstOrDefault(layer => layer.ResourceName == name) ?? throw new InvalidOperationException($"The room \"{Name}\" has no layer named \"{name}\".");
+
+    /// <summary>Makes the switches of layers asked for during the update, in the order asked.</summary>
+    private void SettleLayers()
+    {
+        if (_layerTurns.Count == 0)
+            return;
+        (RoomLayer Layer, bool On)[] turns = [.. _layerTurns];
+        _layerTurns.Clear();
+        foreach ((RoomLayer layer, bool on) in turns)
+        {
+            if (on == _layersOn.Contains(layer.ResourceName))
+                continue;
+            if (on)
+                SwitchOn(layer, atSetup: false);
+            else
+                SwitchOff(layer);
+        }
+    }
+
+    /// <summary>Switches <paramref name="layer"/> on: its patches are put in place, and its things made and brought into the room.</summary>
+    /// <param name="layer">A layer that is off.</param>
+    /// <param name="atSetup">Whether the room is being set up, and its things enter with the room's own; otherwise they are added to the room in play.</param>
+    /// <exception cref="InvalidOperationException">One of its things is nothing that lives in a room.</exception>
+    private void SwitchOn(RoomLayer layer, bool atSetup)
+    {
+        string name = layer.ResourceName;
+        _layersOn.Add(name);
+        foreach (string patch in layer.Patches)
+            Terrain.ApplyPatch(patch);
+        var made = new List<Node>();
+        _layerMade[name] = made;
+        foreach ((string of, string thing, Func<Node> make) in _layerPlaces)
+        {
+            if (of != name)
+                continue;
+            Node node = make();
+            if (node is not (Node2D and IRoomEntity))
+            {
+                string kind = node.GetType().Name;
+                node.Free();
+                throw new InvalidOperationException($"\"{thing}\" of the room \"{Name}\" is of the layer \"{name}\", but a {kind} is nothing that lives in a room.");
+            }
+
+            // A thing of a layer is there on its own condition as any placed thing is.
+            if (node is IPlaced { PresentWhen: { } present } && !present.IsTrue(this))
+            {
+                node.Free();
+                continue;
+            }
+
+            if (atSetup)
+                AddChild(node);
+            else if (!Spawn((Node2D)node))
+                continue;
+            made.Add(node);
+        }
+    }
+
+    /// <summary>Switches <paramref name="layer"/> off: its things still in the room are taken out, and its patches taken back, the last put in place first.</summary>
+    /// <param name="layer">A layer that is on.</param>
+    private void SwitchOff(RoomLayer layer)
+    {
+        string name = layer.ResourceName;
+        _layersOn.Remove(name);
+        foreach (Node node in _layerMade[name])
+        {
+            if (IsInstanceValid(node) && node.GetParent() == this)
+                Remove((IRoomEntity)node);
+        }
+
+        _layerMade.Remove(name);
+        foreach (string patch in layer.Patches.Reverse())
+            Terrain.RevertPatch(patch);
+    }
+
     /// <summary>Things waiting to be added to the room: each once what it waits for has gone, and then after its count of updates.</summary>
     private readonly List<(Node2D Node, List<Node> After, int Updates)> _arriving = [];
 
@@ -382,7 +622,7 @@ public partial class Room : Node2D
     {
         foreach (RoomExit exit in _exits)
         {
-            if (exit.Area.Overlaps(area))
+            if (!exit.IsEnteredByPress && exit.Area.Overlaps(area))
                 return true;
         }
 
@@ -588,9 +828,11 @@ public partial class Room : Node2D
             ? [.. Version.Screens.Select(screen => (ScreenScroll)screen)]
             : [.. Enumerable.Repeat(ScreenScroll.Open, columns * rows)];
         Session.ScrollCells.Load(columns, rows, screens, Version?.ScrollLayout ?? "", Session.Content);
-        Session.Camera.EnterRoom(Session.ScrollCells, columns, rows);
+        // A game whose rooms are of any size keeps the view inside the room's own rectangle, and not by its screens.
+        (int, int)? ownSize = Session.Definition.ViewKeptInRoomsOwnEdges ? (_terrain.WidthInPixels, _terrain.HeightInPixels) : null;
+        Session.Camera.EnterRoom(Session.ScrollCells, columns, rows, ownSize);
         // A room that holds the view at one place is a framed shot: its view is shown in the display's middle.
-        Session.Shown.EnterRoom(Session.ScrollCells, columns, rows, viewOnly: ViewHeld, Session.Definition.ShownRulesOf(this));
+        Session.Shown.EnterRoom(Session.ScrollCells, columns, rows, viewOnly: ViewHeld, Session.Definition.ShownRulesOf(this), ownSize);
         _reach = new ViewReach(_terrain, Name);
         _playerInView = PlayerInView;
         // What stands in the room is drawn with the graphics the room's layout is drawn with.
@@ -623,6 +865,39 @@ public partial class Room : Node2D
 
         // A place of a thing only looked at is there as the thing would be (#5311).
         _onlyLooks.RemoveAll(place => place.PresentWhen is { } present && !present.IsTrue(this));
+
+        // The layers whose conditions hold are on from the first: their patches in place, their things entering after the room's own.
+        _layersOn.Clear();
+        _layerMade.Clear();
+        _layerTurns.Clear();
+        foreach ((string layer, string thing, _) in _layerPlaces)
+        {
+            if (!Layers.Any(each => each.ResourceName == layer))
+                throw new InvalidOperationException($"\"{thing}\" of the room \"{Name}\" is of the layer \"{layer}\", and the room has no layer of that name.");
+        }
+
+        foreach (RoomLayer layer in Layers)
+        {
+            if (layer.When is { } when && when.IsTrue(this))
+                SwitchOn(layer, atSetup: true);
+        }
+
+        // In a world joined by where its rooms lie, the room has an exit along each stretch of its edges another room
+        // lies against, which no file places.
+        if (session.Definition.JoinsRoomsByPlace)
+        {
+            foreach (JoinedEdge edge in session.WorldIndex.EdgesOf(Scene))
+            {
+                if (GetNodeOrNull(edge.Ref.Exit) is null)
+                {
+                    AddChild(new RoomExit
+                    {
+                        Name = edge.Ref.Exit, Position = new Vector2(edge.Area.Left, edge.Area.Top), Size = new Vector2I(edge.Area.Width, edge.Area.Height),
+                        LeadsToRoom = edge.LeadsTo?.Room ?? "", LeadsToExit = edge.LeadsTo?.Exit ?? "",
+                    });
+                }
+            }
+        }
 
         WallUpExitsLeadingNowhere();
 
@@ -734,7 +1009,8 @@ public partial class Room : Node2D
         EnterOnlyLooks(before: null);
 
         // Where the room's ways out lie is a wall to the enemies' and creatures' own moves, as a doorway's blocks are.
-        _world.WaysOut = [.. _exits.Select(exit => exit.Area)];
+        // One entered by a press is a door behind the room, and stops nothing.
+        _world.WaysOut = [.. _exits.Where(exit => !exit.IsEnteredByPress).Select(exit => exit.Area)];
 
         // What the way in changes of the room, it changes now that everything of the room is in it, and the first
         // view is settled again by what it left: a screen it closed or held to its top is so from the first picture.
@@ -1249,8 +1525,17 @@ public partial class Room : Node2D
         if (_arrivedAt is not null && Player.State.InControl && !_arrivedAt.Area.Overlaps(body))
             _arrivedAt = null;
         if (Player.State.MeetsExits)
-            ExitEntered ??= _exits.FirstOrDefault(exit => exit != _arrivedAt && Player.Reaches(exit.Area));
+            ExitEntered ??= _exits.FirstOrDefault(exit => exit.IsEnteredByPress ? IsEnteredByPress(exit, body) : exit != _arrivedAt && Player.Reaches(exit.Area));
     }
+
+    /// <summary>
+    /// Whether the player enters <paramref name="exit"/>, one entered by a press (<see cref="RoomExit.EnteredBy"/>), on
+    /// this update: they stand in it, in control and on the ground, and its action is newly pressed.
+    /// </summary>
+    /// <param name="exit">An exit entered by a press.</param>
+    /// <param name="body">The player's body, in the room's pixels.</param>
+    private bool IsEnteredByPress(RoomExit exit, PixelRect body) =>
+        Player.State.InControl && Player.IsOnGround && exit.Area.Overlaps(body) && Player.Input.WasPressed(new GameAction(exit.EnteredBy));
 
     /// <summary>What the room's playing sequences hold still between them.</summary>
     public Stopped StoppedBySequences =>
@@ -1422,6 +1707,8 @@ public partial class Room : Node2D
             }
         }
 
+        StepSpoken();
+        SettleLayers();
         RemoveLeaving();
         CountArriving(counts: !stopped.HasFlag(Stopped.Launched));
         MarkExplored();
@@ -1534,6 +1821,7 @@ public partial class Room : Node2D
 
         if (objects && !held.HasFlag(Stopped.Objects))
             StepObjects();
+        SettleLayers();
         RemoveLeaving();
         CountArriving(counts: launches);
         _launchedHidden = held.HasFlag(Stopped.Launched);
@@ -1870,7 +2158,12 @@ public partial class Room : Node2D
     public void Remove(IRoomEntity entity)
     {
         if (!_leaving.Contains(entity))
+        {
             _leaving.Add(entity);
+
+            // What an object held of the player it holds no longer, out of play.
+            (entity as RoomObject)?.LetGoOfAll();
+        }
 
         // The place it held is free at once, for whatever is made next.
         PlacesFor(entity).Remove(entity);
@@ -2191,6 +2484,8 @@ public partial class Room : Node2D
     /// </summary>
     public void Teardown()
     {
+        foreach (SpokenLine line in _spoken.ToArray())
+            Unsay(line);
         _launched.RoomLeft();
         if (_player is not null && _player.GetParent() == this)
         {
@@ -2198,6 +2493,9 @@ public partial class Room : Node2D
             // leave (#5181).
             if (_playerEntered)
             {
+                // Whatever holds the player stays in the room left, and would never let them go.
+                _player.BeLetGoByAll();
+                _player.Conditions.LetGoAll();
                 _player.OnLeavingRoom(this);
                 foreach (Collider collider in EntityNode.CollidersOf(_player))
                     Collision.Unregister(collider);
@@ -2768,6 +3066,10 @@ public partial class Room : Node2D
             if (ShownTurn is { } turned && turned.Turns(roomObject))
                 EntityNode.Show(roomObject, turned.Turned(roomObject.Position));
         }
+
+        // What is said over play stands above whoever says it, where they are shown.
+        foreach (SpokenLine line in _spoken)
+            line.Follow();
     }
 
     /// <summary>The error for using a room before it is set up.</summary>

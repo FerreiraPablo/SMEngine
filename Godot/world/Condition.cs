@@ -46,6 +46,7 @@ public partial class Condition : Resource
             ? kills
             : throw new InvalidOperationException($"A condition on enemies killed is about \"{About}\", which is not a number.")),
         ConditionKind.BlockBroken => !room.Terrain.IsSolidIn(Place(), Collision.SlopeTreatment.Wall),
+        ConditionKind.LayerOn => room.LayerIsOn(RequireAbout()),
         _ => throw new InvalidOperationException($"Undefined condition kind {Kind}."),
     };
 

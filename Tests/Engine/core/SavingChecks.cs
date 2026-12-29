@@ -141,6 +141,7 @@ public sealed class SavingChecks
         GameSession session = game.Session;
         session.Progress.Record("a fact");
         session.Progress.MarkExplored("caves", 3, 4);
+        session.Progress.PlaceMarker("caves", 3, 4, "skull");
         session.Player.Inventory.Grant("boots");
         session.Player.Inventory.Grant("visor");
         session.Player.Inventory.Switch("visor", false);
@@ -155,6 +156,7 @@ public sealed class SavingChecks
 
         Expect.True(session.Progress.Has("a fact"));
         Expect.True(session.Progress.IsExplored("caves", 3, 4));
+        Expect.Equal("skull", session.Progress.PlacedMarkerAt("caves", 3, 4));
         Expect.Equal(7L, session.Progress.PlayUpdates);
         Expect.True(session.Player.Inventory.Owns("boots"));
         Expect.True(session.Player.Inventory.IsOn("boots"));

@@ -204,6 +204,29 @@ public partial class MapView : Node2D
     }
 
     /// <summary>
+    /// The markers the player has placed that are drawn at the moment (<see cref="Progress.PlacedMarkers"/>): each on a
+    /// cell of the map shown, in the window, as the small picture it names of that cell's sheet. One placed where the
+    /// map shown has no cell is not drawn.
+    /// </summary>
+    /// <returns>Each with its place on the map shown, the sheet it is drawn from and the small picture it shows.</returns>
+    public IReadOnlyList<(Vector2I Place, AreaSheet Sheet, string Shows)> PlacedMarkersDrawn()
+    {
+        (Area area, Progress progress) = Shown();
+        var drawn = new List<(Vector2I, AreaSheet, string)>();
+        foreach ((string of, int column, int row, string shows) in progress.PlacedMarkers)
+        {
+            foreach (AreaPart part in area.Parts.Where(part => part.Area == of))
+            {
+                Vector2I place = new Vector2I(column, row) + part.Offset;
+                if (IsInWindow(place) && area.CellAt(place.X, place.Y) is { } cell && ReferenceEquals(area.PartAt(place), part))
+                    drawn.Add((place, cell.Sheet, shows));
+            }
+        }
+
+        return drawn;
+    }
+
+    /// <summary>
     /// The picture of its own <paramref name="marker"/> shows: its changed picture once every fact that changes it is
     /// held, else its picture; empty for one that shows a small picture of the sheet.
     /// </summary>
@@ -278,6 +301,10 @@ public partial class MapView : Node2D
             else
                 DrawSmallPicture(marker.Place, marker.Sheet, marker.Shows, _sheets[marker.Sheet].Explored, Colors.White);
         }
+
+        // The player's own markers lie over the map's.
+        foreach ((Vector2I place, AreaSheet sheet, string shows) in PlacedMarkersDrawn())
+            DrawSmallPicture(place, sheet, shows, _sheets[sheet].Explored, Colors.White);
     }
 
     /// <summary>

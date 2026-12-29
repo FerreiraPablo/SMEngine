@@ -293,6 +293,14 @@ public abstract partial class GameDefinition : Resource
     public string ConversationFile { get; set; } = "";
 
     /// <summary>
+    /// The data file, within the assets tree, of how the words a thing of a room says over play are shown
+    /// (<see cref="World.Room.Say"/>, <see cref="Engine.Values.SpokenLineStyleData"/>): their lettering, and where they
+    /// stand from the thing. Words said with none named are refused; a game in which nothing speaks so names none.
+    /// </summary>
+    [Export]
+    public string SpokenLineFile { get; set; } = "";
+
+    /// <summary>
     /// The message named <paramref name="message"/> written out, in the lettering of the game's messages
     /// (<paramref name="lettering"/>), as <paramref name="session"/> shows it now; null for a message shown as its picture.
     /// </summary>
@@ -582,6 +590,23 @@ public abstract partial class GameDefinition : Resource
     [Export]
     public int ViewRestsShortBy { get; set; }
 
+    /// <summary>
+    /// Whether the view is kept inside each room's own rectangle, its terrain's width and height, and not by the
+    /// room's screens: for a game whose rooms are of any size, or whose view is not one screen wide. Plainly not: the
+    /// view goes as far as the room's last screen lets it (<see cref="World.Camera"/>).
+    /// </summary>
+    [Export]
+    public bool ViewKeptInRoomsOwnEdges { get; set; }
+
+    /// <summary>
+    /// Whether the game's rooms are joined by where they lie (<see cref="World.WorldEdges"/>): the world's index makes
+    /// an exit along each stretch of a room's edge that another room of its area lies against, on the maps' cells, so
+    /// that walking out of a room's bounds comes into whichever room lies there, at the same place along the edge, and
+    /// no room's file names a neighbour. Plainly not: a room's ways out are the exits its file places.
+    /// </summary>
+    [Export]
+    public bool JoinsRoomsByPlace { get; set; }
+
     /// <summary>How many pixels more than its speed the view drifts each update out of, or back from, a screen closed to it.</summary>
     [Export]
     public int ClosedScreenDrift { get; set; } = 2;
@@ -812,6 +837,17 @@ public abstract partial class GameDefinition : Resource
     /// (<see cref="FadePassageMode"/>) and a scroll from the one room into the other (<see cref="ScrollPassageMode"/>).
     /// </summary>
     public virtual GameMode CreateRoomTransition(PlayingMode playing, RoomExit exit) => new RoomPassageMode(playing, exit);
+
+    /// <summary>
+    /// A part of a conversation has told the game <paramref name="word"/> as it ended (<see cref="World.ConversationPart.Tells"/>):
+    /// the game does what is its own to do for it, and may give the mode that takes control once the conversation is
+    /// over in place of play, as its shop's screen, which hands back to <paramref name="playing"/> itself. Plainly
+    /// nothing, and play goes on.
+    /// </summary>
+    /// <param name="playing">The play the conversation is had in.</param>
+    /// <param name="word">The word the part tells.</param>
+    /// <returns>The mode that takes control as the conversation ends; null for play.</returns>
+    public virtual GameMode? ConversationTold(PlayingMode playing, string word) => null;
 
     /// <summary>Other mods were laid over the assets: what the game keeps of its own that it read from them is taken up again, and what is shown is shown from them.</summary>
     public virtual void TakeUpMods(GameSession session)

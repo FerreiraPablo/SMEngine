@@ -74,6 +74,111 @@ public sealed class ConversationChecks
         Expect.Equal("ask", (game.Mode as ConversationMode)?.Line);
     }
 
+    /// <summary>A shopkeeper who asks: one part that ends in three answers, of which one is offered only once a fact is recorded.</summary>
+    private const string Keeper = """
+        {
+          "ask":    { "lines": ["hello"], "answers": ["buy", "secret", "leave"] },
+          "buy":    { "answer": "yes", "lines": ["ask"], "tells": "shop" },
+          "secret": { "answer": "psst", "when": { "fact_recorded": "knows_secret" }, "lines": ["ask"] },
+          "leave":  { "answer": "no", "lines": ["ask"], "does": "effects/gift.json", "then": "after" },
+          "after":  { "answer": "unused", "lines": ["hello"], "records": ["left_politely"] }
+        }
+        """;
+
+    /// <summary>The stand-in game with the shopkeeper's conversation, opened and its one line gone on from, so that its answers are listed.</summary>
+    private static StandInGame Asked(out ConversationMode said)
+    {
+        StandInGame game = Game();
+        game.Assets.With("conversations/keeper.json", Keeper);
+        game.Assets.With("effects/gift.json", """{ "expands": { "coins": 50 }, "adds": { "coins": 5 } }""");
+        game.Assets.With("languages/english.json", """{ "hello": "HELLO", "ask": "REALLY?", "yes": "YES", "no": "NO", "psst": "PSST", "unused": "-" }""");
+        game.Step(2);
+        game.Session.RequestConversation("conversations/keeper.json");
+        game.Step(1);
+        said = game.Mode as ConversationMode ?? throw new CheckFailedException($"the mode is {game.Mode.GetType().Name}");
+        game.Press(GameAction.Confirm);
+        game.Press(GameAction.Confirm);
+        return game;
+    }
+
+    /// <summary>A part that ends in answers lists those whose conditions hold; up and down move among them, and the one confirmed is said.</summary>
+    [Check]
+    public void APartThatEndsInAnswersOffersThemAndSaysTheOneChosen()
+    {
+        using StandInGame game = Asked(out ConversationMode said);
+        Expect.True(said.Answers.SequenceEqual(["yes", "no"]), $"the answers are {string.Join(", ", said.Answers)}");
+        Expect.Equal(0, said.Chosen);
+
+        game.Press(GameAction.Down);
+        Expect.Equal(1, said.Chosen);
+        game.Press(GameAction.Down);
+        Expect.Equal(0, said.Chosen);
+        game.Press(GameAction.Up);
+        Expect.Equal(1, said.Chosen);
+
+        game.Press(GameAction.Confirm);
+        Expect.Equal(0, said.Answers.Count);
+        Expect.Equal("ask", said.Line);
+        Expect.True(ReferenceEquals(said, game.Mode));
+    }
+
+    /// <summary>A part does an item's effect as it ends, and goes on to the part it names, whose facts are recorded as that one ends.</summary>
+    [Check]
+    public void APartDoesItsEffectAsItEndsAndGoesOnToThePartItNames()
+    {
+        using StandInGame game = Asked(out ConversationMode said);
+        GameMode play = said.Keeps ?? throw new CheckFailedException("the conversation keeps no play");
+        game.Press(GameAction.Down);
+        game.Press(GameAction.Confirm);
+        Expect.Equal(0, game.Session.Player.Inventory.Amount("coins"));
+
+        game.Press(GameAction.Confirm);
+        game.Press(GameAction.Confirm);
+        Expect.Equal(5, game.Session.Player.Inventory.Amount("coins"));
+        Expect.Equal("hello", said.Line);
+        Expect.False(game.Session.Progress.Has("left_politely"));
+
+        game.Press(GameAction.Confirm);
+        game.Press(GameAction.Confirm);
+        Expect.True(game.Session.Progress.Has("left_politely"));
+        Expect.True(ReferenceEquals(play, game.Mode), $"the mode is {game.Mode.GetType().Name}");
+    }
+
+    /// <summary>A part tells the game its word as it ends, and the mode the game gives for it takes control when the conversation is over.</summary>
+    [Check]
+    public void APartTellsTheGameItsWordAndTheGamesModeFollowsTheConversation()
+    {
+        using StandInGame game = Asked(out ConversationMode said);
+        var shop = new StandInMode();
+        game.Definition.WhenTold = (_, word) => word == "shop" ? shop : null;
+
+        game.Press(GameAction.Confirm);
+        Expect.Equal(0, game.Definition.Told.Count);
+        game.Press(GameAction.Confirm);
+        game.Press(GameAction.Confirm);
+
+        Expect.True(game.Definition.Told.SequenceEqual(["shop"]));
+        Expect.True(ReferenceEquals(shop, game.Mode), $"the mode is {game.Mode.GetType().Name}");
+    }
+
+    /// <summary>An answer offered once a fact is recorded is listed with the others then.</summary>
+    [Check]
+    public void AnAnswerIsOfferedOnlyWhileItsConditionHolds()
+    {
+        using StandInGame game = Game();
+        game.Assets.With("conversations/keeper.json", Keeper);
+        game.Assets.With("languages/english.json", """{ "hello": "HELLO", "ask": "REALLY?", "yes": "YES", "no": "NO", "psst": "PSST", "unused": "-" }""");
+        game.Step(2);
+        game.Session.Progress.Record("knows_secret");
+        game.Session.RequestConversation("conversations/keeper.json");
+        game.Step(1);
+        var said = game.Mode as ConversationMode ?? throw new CheckFailedException($"the mode is {game.Mode.GetType().Name}");
+        game.Press(GameAction.Confirm);
+        game.Press(GameAction.Confirm);
+
+        Expect.True(said.Answers.SequenceEqual(["yes", "psst", "no"]), $"the answers are {string.Join(", ", said.Answers)}");
+    }
+
     /// <summary>A game that names no style for conversations refuses one asked for.</summary>
     [Check]
     public void AConversationWithNoStyleNamedIsRefused()

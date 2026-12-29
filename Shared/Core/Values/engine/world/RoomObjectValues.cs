@@ -15,6 +15,10 @@ public partial class RoomObjectValues
 
     /// <summary>Where its pictures lie from its place.</summary>
     public Point? PictureOffset { get; set; }
+
+    /// <summary>The light it carries, as a lamp's; none for one that carries none.</summary>
+    public LightData? Light { get; set; }
+
     /// <summary>Its timelines, each by its name.</summary>
     public Dictionary<string, TimelineData>? Timelines { get; set; }
 }

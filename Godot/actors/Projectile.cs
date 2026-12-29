@@ -15,8 +15,11 @@ namespace Engine.Actors;
 /// </summary>
 [ModKind("shot")]
 [ModOverridable]
-public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured, Core.ISoundSource, Engine.Looks.IDrawnByLook, IHasModCode
+public partial class Projectile : Node2D, IRoomEntity, IHittable, Ui.IRecoloured, Core.ISoundSource, Engine.Looks.IDrawnByLook, IHasModCode, World.IGivesLight
 {
+    /// <summary>The pixels the light it carries reaches, about its place; null for one that carries none.</summary>
+    public virtual PixelRect? Lit => _settings.Light is { } light ? World.IGivesLight.Box(Position, light) : null;
+
     /// <inheritdoc/>
     (ContentLibrary Content, string File)? IHasModCode.ModCode => _room is null ? null : (_room.Content, CodeFile);
 

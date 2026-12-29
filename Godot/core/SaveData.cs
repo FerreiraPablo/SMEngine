@@ -26,6 +26,9 @@ public sealed partial class SaveData
     /// <summary>The map cells explored, each as "area|column|row".</summary>
     public List<string> Explored { get; set; } = [];
 
+    /// <summary>The markers the player placed on the maps, each as "area|column|row|shows"; none in a save with none placed.</summary>
+    public List<string>? PlacedMarkers { get; set; }
+
     /// <summary>How many updates of play have passed.</summary>
     public long PlayUpdates { get; set; }
 
@@ -88,6 +91,9 @@ public sealed partial class SaveData
         {
             Facts = [.. session.Progress.Facts.Order(StringComparer.Ordinal)],
             Explored = [.. session.Progress.Explored.Select(cell => $"{cell.Area}|{cell.Column}|{cell.Row}").Order(StringComparer.Ordinal)],
+            PlacedMarkers = session.Progress.PlacedMarkers.Count > 0
+                ? [.. session.Progress.PlacedMarkers.Select(marker => $"{marker.Area}|{marker.Column}|{marker.Row}|{marker.Shows}").Order(StringComparer.Ordinal)]
+                : null,
             PlayUpdates = session.Progress.PlayUpdates,
             GameUpdates = session.Progress.GameUpdates,
             Owned = [.. inventory.Owned.Order(StringComparer.Ordinal)],
@@ -128,6 +134,14 @@ public sealed partial class SaveData
             if (parts.Length != 3 || !int.TryParse(parts[1], out int column) || !int.TryParse(parts[2], out int row))
                 throw new InvalidDataException($"The save holds an explored cell it cannot read: \"{cell}\".");
             progress.MarkExplored(parts[0], column, row);
+        }
+
+        foreach (string marker in PlacedMarkers ?? [])
+        {
+            string[] parts = marker.Split('|');
+            if (parts.Length != 4 || !int.TryParse(parts[1], out int column) || !int.TryParse(parts[2], out int row))
+                throw new InvalidDataException($"The save holds a placed marker it cannot read: \"{marker}\".");
+            progress.PlaceMarker(parts[0], column, row, parts[3]);
         }
 
         progress.RestorePlayUpdates(PlayUpdates);

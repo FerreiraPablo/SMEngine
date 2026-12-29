@@ -51,6 +51,17 @@ public partial class TwoRoomDefinition : StandInDefinition
     {
         var room = new Room { Name = scenePath };
         room.AddChild(new Terrain { Name = "Terrain", LayoutFile = "room.json" });
+
+        // Joined by where they lie, the two rooms lie side by side in one area, each one cell the size of the room, and place no exit.
+        if (JoinsRoomsByPlace)
+        {
+            (room.Area, room.MapCell, room.MapCells, room.MapCellSize) = ("land", scenePath == "a" ? Vector2I.Zero : Vector2I.Right, [Vector2I.Zero], new Vector2I(256, 96));
+            // The player's place is their middle, 20 pixels above their feet on the floor at 80.
+            if (scenePath == "a")
+                room.AddChild(new Marker2D { Name = "Start", Position = new Vector2(40, 60) });
+            return room;
+        }
+
         switch (scenePath)
         {
             case "a":

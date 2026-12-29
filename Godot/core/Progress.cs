@@ -13,6 +13,33 @@ public sealed class Progress
     /// <summary>The map cells explored so far, each as its area and its column and row on that area's map.</summary>
     private readonly HashSet<(string Area, int Column, int Row)> _explored = [];
 
+    /// <summary>The markers the player has placed on the maps, each by the cell it marks: its area and its column and row on that area's map.</summary>
+    private readonly Dictionary<(string Area, int Column, int Row), string> _placed = [];
+
+    /// <summary>Every marker the player has placed, with the small picture of the map's sheet it shows, for saving and for drawing the map.</summary>
+    public IReadOnlyCollection<(string Area, int Column, int Row, string Shows)> PlacedMarkers =>
+        [.. _placed.Select(placed => (placed.Key.Area, placed.Key.Column, placed.Key.Row, placed.Value))];
+
+    /// <summary>Places a marker of the player's on a map cell, in place of any they had placed there.</summary>
+    /// <param name="area">The area's name.</param>
+    /// <param name="column">The cell's column on the area's map.</param>
+    /// <param name="row">The cell's row on the area's map.</param>
+    /// <param name="shows">The small picture of the map's sheet it shows, by name.</param>
+    public void PlaceMarker(string area, int column, int row, string shows) => _placed[(RequireName(area), column, row)] = RequireName(shows);
+
+    /// <summary>Takes away the marker the player placed on a map cell.</summary>
+    /// <param name="area">The area's name.</param>
+    /// <param name="column">The cell's column on the area's map.</param>
+    /// <param name="row">The cell's row on the area's map.</param>
+    /// <returns>Whether there was one.</returns>
+    public bool RemoveMarker(string area, int column, int row) => _placed.Remove((area, column, row));
+
+    /// <summary>The marker the player placed on a map cell: the small picture it shows, by name; null where they placed none.</summary>
+    /// <param name="area">The area's name.</param>
+    /// <param name="column">The cell's column on the area's map.</param>
+    /// <param name="row">The cell's row on the area's map.</param>
+    public string? PlacedMarkerAt(string area, int column, int row) => _placed.GetValueOrDefault((area, column, row));
+
     /// <summary>How many updates of play have been recorded.</summary>
     public long PlayUpdates { get; private set; }
 

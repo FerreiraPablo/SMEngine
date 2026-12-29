@@ -6,16 +6,33 @@ using Engine.World;
 namespace Engine.Actors;
 
 /// <summary>
-/// Swinging: the player's blow, struck from where they stand, as their values give it
-/// (<see cref="PlayerValues.Swing"/>). It goes through its poses, each held for its updates, and in each strikes
+/// Swinging: one of the player's blows, as their values give it (<see cref="PlayerValues.Swing"/>,
+/// <see cref="PlayerValues.Swings"/>), struck from where they stand or, for one struck in the air
+/// (<see cref="SwingData.InAir"/>), as they fall. It goes through its poses, each held for its updates, and in each strikes
 /// whatever can be hit in that pose's box, which lies ahead of them whichever way they face. A thing is struck once
 /// in a swing. What it hurts is pushed back, where the swing pushes (<see cref="Hit.Knockback"/>), and play stops for
 /// a few updates as it lands, where the swing stops it (<see cref="Room.StopBriefly"/>). The player stands where they
-/// are through it, and stands again when it ends.
+/// are through one struck standing, and stands again when it ends. Through one struck in the air they go on moving as
+/// one falling does, are sent upward as it hurts something, where it bounces (<see cref="SwingData.Bounce"/>), fall on
+/// when it ends, and land out of it where they come down before then.
 /// </summary>
 [ModOverridable]
 public partial class SwingingState : PlayerState
 {
+    /// <summary>The swing struck; null for the player's plain one, as their values have it.</summary>
+    private readonly SwingData? _swing;
+
+    /// <summary>A swing.</summary>
+    /// <param name="swing">The swing struck; null for the player's plain one (<see cref="PlayerValues.Swing"/>).</param>
+    public SwingingState(SwingData? swing = null) => _swing = swing;
+
+    /// <summary>The swing struck by <paramref name="owner"/>.</summary>
+    /// <param name="owner">The player.</param>
+    /// <returns>The swing.</returns>
+    /// <exception cref="InvalidOperationException">The state was given no swing and the player's values have no plain one.</exception>
+    public virtual SwingData SwingOf(Player owner) =>
+        _swing ?? owner.Values.Swing ?? throw new InvalidOperationException("The player swings, and their values give them no swing.");
+
     /// <summary>What this swing has struck already.</summary>
     private readonly HashSet<IHittable> _struck = [];
 
@@ -32,7 +49,11 @@ public partial class SwingingState : PlayerState
     public override bool CanAttack => false;
 
     /// <inheritdoc/>
-    public override void Enter(Player owner) => owner.Velocity = PixelVelocity.Zero;
+    public override void Enter(Player owner)
+    {
+        if (SwingOf(owner).InAir != true)
+            owner.Velocity = PixelVelocity.Zero;
+    }
 
     /// <summary>Where a pose strikes for a player standing where <paramref name="owner"/> does, facing as they do.</summary>
     /// <param name="owner">The player.</param>
@@ -49,18 +70,31 @@ public partial class SwingingState : PlayerState
     /// <inheritdoc/>
     public override PlayerState? Move(Player owner)
     {
-        SwingData swing = owner.Values.Swing ?? throw new InvalidOperationException("The player swings, and their values give them no swing.");
+        SwingData swing = SwingOf(owner);
+        bool inAir = swing.InAir == true;
         if (swing.Poses.Count == 0)
-            return StandingState.Of(owner);
+            return inAir ? FallingState.Of(owner) : StandingState.Of(owner);
         SwingPoseData pose = swing.Poses[Pose];
         if (pose.Width > 0 && pose.Height > 0)
             Strike(owner, swing, pose);
+
+        // One struck in the air moves as a fall does, and is over where it lands.
+        if (inAir)
+        {
+            owner.SteerAndMoveInAir(owner.Moves(FallingMoves));
+            owner.TurnAtTop();
+            if (AirStance.FallAndLand(owner, this) is { } met && !ReferenceEquals(met, this))
+                return met;
+        }
+
         _heldFor++;
         if (_heldFor < pose.Updates)
             return null;
         _heldFor = 0;
         Pose++;
-        return Pose < swing.Poses.Count ? null : StandingState.Of(owner);
+        if (Pose < swing.Poses.Count)
+            return null;
+        return inAir ? FallingState.Of(owner) : StandingState.Of(owner);
     }
 
     /// <summary>Strikes what can be hit in a pose's box and has not been struck by this swing.</summary>
@@ -83,6 +117,8 @@ public partial class SwingingState : PlayerState
             landed |= result is HitResult.Hurt or HitResult.Destroyed;
         }
 
+        if (landed && swing.InAir == true && swing.Bounce is { } bounce)
+            owner.Rise(Pixels.FromNumber(bounce));
         if (landed && swing.StopUpdates is { } stop && stop > 0)
             owner.Room.StopBriefly(stop);
     }

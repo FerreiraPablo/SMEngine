@@ -31,6 +31,43 @@ public sealed class CameraChecks
     }
 
     /// <summary>
+    /// A room given with its own size keeps a view of any size inside that rectangle, though the room is no whole
+    /// number of screens; and in a room smaller than the view, the view stands at the room's start.
+    /// </summary>
+    [Check]
+    public void TheViewIsKeptInsideARoomsOwnRectangleWhereTheRoomGivesItsSize()
+    {
+        using var assets = new TempAssets();
+        var cells = new RoomScrollCells();
+        cells.Load(2, 2, [ScreenScroll.Open, ScreenScroll.Open, ScreenScroll.Open, ScreenScroll.Open], "", assets.Library);
+        var camera = new Camera(320, 180);
+        camera.EnterRoom(cells, 2, 2, ownSize: (400, 300));
+
+        camera.Place(1000, 1000);
+        Expect.Equal(80, camera.Left);
+        Expect.Equal(120, camera.Top);
+
+        // Following a player who runs to the room's far corner, it stops at the same edges.
+        camera.Place(0, 0);
+        PixelPosition before = PixelPosition.FromWhole(160, 90);
+        for (int update = 0; update < 200; update++)
+        {
+            PixelPosition now = PixelPosition.FromWhole(Math.Min(396, before.X.Whole + 4), Math.Min(296, before.Y.Whole + 4));
+            camera.Track(before, now, Tracking, frozen: false);
+            before = now;
+            Expect.True(camera.Left <= 80 && camera.Top <= 120, $"the view went to ({camera.Left}, {camera.Top})");
+        }
+
+        Expect.Equal(80, camera.Left);
+        Expect.Equal(120, camera.Top);
+
+        camera.EnterRoom(cells, 1, 1, ownSize: (200, 100));
+        camera.Place(50, 50);
+        Expect.Equal(0, camera.Left);
+        Expect.Equal(0, camera.Top);
+    }
+
+    /// <summary>
     /// A view less than a screen tall, low in an open screen above a closed one: its middle is in the open screen, and
     /// half a screen down from its top is in the closed one, which a view that asks there drifts across out of.
     /// </summary>

@@ -24,3 +24,16 @@ public partial class LatchableBody : StandInBody, ILatchable
     /// <inheritdoc/>
     public void Unlatched() => IsHeld = false;
 }
+
+/// <summary>A stand-in body a line can latch onto and pull, which notes the pull it is given.</summary>
+public partial class PulledHook : LatchableBody, IPullable
+{
+    /// <summary>Where it was last pulled toward; null before any pull.</summary>
+    public PixelPosition? PulledToward { get; private set; }
+
+    /// <summary>How hard it was last pulled.</summary>
+    public double PulledBy { get; private set; }
+
+    /// <inheritdoc/>
+    public void Pulled(PixelPosition toward, double by) => (PulledToward, PulledBy) = (toward, by);
+}

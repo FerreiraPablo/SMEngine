@@ -73,7 +73,7 @@ public partial class ScrollPassageMode : GameMode
             _leftScreenAtStart = -cornerLeft;
 
             // The room reached is set up with the view at rest in it; the scroll begins a screen short of that.
-            _playing.ChangeRoom(to.Room, new RoomEntry(to.Exit, Session.Player.Velocity, Session.Player.Facing));
+            _playing.ChangeRoom(to.Room, RoomEntry.Through(Session, _from, to));
             _length = _way.X != 0 ? camera.Width : camera.Height;
             _start = new Vector2I(camera.Left, camera.Top) - (_way * _length);
             camera.MoveTo(_start.X, _start.Y);

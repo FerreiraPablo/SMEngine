@@ -74,6 +74,14 @@ public partial class Trigger : Node2D, IPlaced
     public string UsedBy { get; set; } = "";
 
     /// <summary>
+    /// The words of its prompt, by their name in the game's languages, for one used by a press: what is shown over
+    /// play may show them beside it, with the button its action is on, while the player is where a press would use it
+    /// (<see cref="Prompts"/>). Empty for no prompt.
+    /// </summary>
+    [Export]
+    public string Prompt { get; set; } = "";
+
+    /// <summary>
     /// The conversation it starts as it fires, by its data file in the assets tree (<see cref="Core.ConversationMode"/>);
     /// empty for none. Over a character in the room, and used by a press, it is how the player talks to them.
     /// </summary>
@@ -95,6 +103,23 @@ public partial class Trigger : Node2D, IPlaced
 
     /// <summary>The region of the room the trigger covers.</summary>
     public PixelRect Area => Region.Of(this, Size);
+
+    /// <summary>Whether the player is where a press of its action would use it: in its region, on the ground and in control.</summary>
+    /// <param name="player">The player.</param>
+    /// <param name="playerBody">The player's body, or the reach their state gives the triggers.</param>
+    private bool IsInReachOf(Actors.Player player, PixelRect playerBody) =>
+        (MeetsMiddle ? Area.Contains(player.Position.X.Whole, player.Position.Y.Whole) : Area.Overlaps(playerBody)) && player.State.InControl && player.IsOnGround;
+
+    /// <summary>
+    /// Whether its prompt is to be shown in <paramref name="room"/> now: it is used by a press, has a prompt, the player
+    /// is where a press would use it, and its condition holds.
+    /// </summary>
+    /// <param name="room">The room it is in.</param>
+    public bool Prompts(Room room)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        return UsedBy.Length > 0 && Prompt.Length > 0 && IsInReachOf(room.Player, room.Player.BodyRect) && (OnlyWhen is null || OnlyWhen.IsTrue(room));
+    }
 
     /// <summary>Puts the trigger in its starting state.</summary>
     internal void Setup()
@@ -145,7 +170,7 @@ public partial class Trigger : Node2D, IPlaced
         if (UsedBy.Length > 0)
         {
             // One used by a press fires for the press alone, as often as it is pressed.
-            bool at = (MeetsMiddle ? middleInside : Area.Overlaps(playerBody)) && player.State.InControl && player.IsOnGround;
+            bool at = IsInReachOf(player, playerBody);
             if (!at || !player.Input.WasPressed(new Input.GameAction(UsedBy)) || (OnlyWhen is not null && !OnlyWhen.IsTrue(room)))
                 return;
             FireByRoomObject(room, raised);

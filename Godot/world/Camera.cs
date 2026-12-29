@@ -13,6 +13,12 @@ namespace Engine.World;
 /// open with the view aligned to its top (<see cref="ScreenScroll"/>). The view never stands still inside a closed
 /// screen: it drifts out of one, and back from one it would run into, by its speed and a little more each update.
 /// The view's place has a fraction of a pixel, as the player's does; what is shown is its whole pixels.
+/// <para>The room's edges are plainly those of its screens: the view goes as far right as the last screen's start, and
+/// as far down as the last screen's start and its rest (<see cref="LowerRest"/>). A room given with its own width and
+/// height (<see cref="EnterRoom"/>) keeps the view inside that rectangle instead, whatever the view's size and whether
+/// or not the room is a whole number of screens: its screens still open and close to the view as a grid from its
+/// corner, the last of them cut short by the room's edge. In a room smaller than the view, the view stands at the
+/// room's start.</para>
 /// <para>The screen whose state decides the view's way is the one under the middle of the view's edge, plainly. A
 /// game may have it taken another distance in (<see cref="CheckedAcrossIn"/>, <see cref="CheckedDownIn"/>), and may
 /// have a view counted back from before the room's start go to the next boundary
@@ -36,6 +42,16 @@ public sealed class Camera
 
     /// <summary>How many screens down the room is.</summary>
     private int _rows = 1;
+
+    /// <summary>The room's own width and height in pixels, where the view is kept inside them; null where it is kept by the room's screens.</summary>
+    private (int Width, int Height)? _roomSize;
+
+    /// <summary>The furthest right the view's left edge goes in the room.</summary>
+    private int LastLeft => _roomSize is { } size ? Math.Max(0, size.Width - Width) : (_columns - 1) * Screen;
+
+    /// <summary>The furthest down the view's top edge goes in the room.</summary>
+    /// <param name="rest">How far below the last screen's top the view may rest, where the room's screens keep it.</param>
+    private int LastTop(int rest) => _roomSize is { } size ? Math.Max(0, size.Height - Height) : (_rows - 1) * Screen + rest;
 
     /// <summary>Where the player stood when the view last tracked them; null when it has tracked nothing since it was placed.</summary>
     private PixelPosition? _tracked;
@@ -131,12 +147,19 @@ public sealed class Camera
     /// <param name="cells">How each of the room's screens lets the view in, read again on every update.</param>
     /// <param name="columns">How many screens across the room is.</param>
     /// <param name="rows">How many screens down the room is.</param>
-    public void EnterRoom(IScrollCells cells, int columns, int rows)
+    /// <param name="ownSize">The room's own width and height in pixels, for a view kept inside that rectangle; null for one kept by the room's screens.</param>
+    public void EnterRoom(IScrollCells cells, int columns, int rows, (int Width, int Height)? ownSize = null)
     {
         ArgumentNullException.ThrowIfNull(cells);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(columns);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(rows);
-        (_cells, _columns, _rows) = (cells, columns, rows);
+        if (ownSize is { } size)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(size.Width);
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(size.Height);
+        }
+
+        (_cells, _columns, _rows, _roomSize) = (cells, columns, rows, ownSize);
     }
 
     /// <summary>
@@ -148,8 +171,8 @@ public sealed class Camera
     /// <param name="keepsFractions">Whether it keeps the parts of a pixel it had, as a view put somewhere as play begins does.</param>
     public void Place(int left, int top, bool keepsFractions = false)
     {
-        left = Math.Clamp(left, 0, (_columns - 1) * Screen);
-        top = Math.Clamp(top, 0, (_rows - 1) * Screen + LowerRest);
+        left = Math.Clamp(left, 0, LastLeft);
+        top = Math.Clamp(top, 0, LastTop(LowerRest));
         Position = keepsFractions
             ? new PixelPosition(Pixels.FromParts(left, Position.X.Fraction), Pixels.FromParts(top, Position.Y.Fraction))
             : PixelPosition.FromWhole(left, top);
@@ -381,7 +404,7 @@ public sealed class Camera
         int from = Left;
         if (Left < 0)
             SetLeft(0);
-        int last = (_columns - 1) * Screen;
+        int last = LastLeft;
         if (Left > last)
             SetLeft(last);
         (int column, int row) = ScreenCheckedAcross();
@@ -410,7 +433,7 @@ public sealed class Camera
         int from = Top;
         if (Top < 0)
             SetTop(0);
-        int last = (_rows - 1) * Screen + rest;
+        int last = LastTop(rest);
         if (Top > last)
             SetTop(last);
         (int column, int row) = ScreenCheckedDown();
@@ -438,7 +461,7 @@ public sealed class Camera
         // A view that has passed where it was making for stands there, with no fraction.
         if (IdealLeft < Left)
             SnapToIdeal(across: true);
-        int last = (_columns - 1) * Screen;
+        int last = LastLeft;
         if (Left > last)
         {
             SetLeft(last);
@@ -459,7 +482,7 @@ public sealed class Camera
         int rest = Cells.Read(column, row) == ScreenScroll.OpenAlignedToTop ? 0 : LowerRest;
         if (IdealTop < Top)
             SnapToIdeal(across: false);
-        int boundary = (_rows - 1) * Screen + rest;
+        int boundary = LastTop(rest);
         bool pastRoomBottom = boundary < Top;
         bool stoppedBelow = false;
         if (!pastRoomBottom)

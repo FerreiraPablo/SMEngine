@@ -50,6 +50,26 @@ public sealed class ShownViewChecks
         Expect.Equal(new PixelRect(624, 0, 400, 224), shown.RectOf(camera));
     }
 
+    /// <summary>In a room given with its own width, short of its last screen's end, the display's right is at the room's own edge.</summary>
+    [Check]
+    public void AtTheEdgeOfARoomOfItsOwnSizeTheDisplayIsAlignedToThatEdge()
+    {
+        using var assets = new TempAssets();
+        var cells = new RoomScrollCells();
+        cells.Load(4, 1, [.. Enumerable.Repeat(ScreenScroll.Open, 4)], "", assets.Library);
+        var camera = new Camera(Standard.X, Standard.Y);
+        camera.EnterRoom(cells, 4, 1, ownSize: (900, 224));
+        camera.Place(2000, 0);
+        var shown = new ShownView(Standard);
+        shown.Resize(Wide);
+        shown.EnterRoom(cells, 4, 1, viewOnly: false, rules: null, ownSize: (900, 224));
+
+        shown.Follow(camera, null);
+
+        Expect.Equal(644, camera.Left);
+        Expect.Equal(new PixelRect(500, 0, 400, 224), shown.RectOf(camera));
+    }
+
     /// <summary>With the screen to the view's right closed the display's right edge is where that screen begins.</summary>
     [Check]
     public void AClosedScreenIsAnEdgeTheDisplayIsAlignedTo()

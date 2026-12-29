@@ -54,13 +54,83 @@ public sealed class EnemySensesChecks
     public void AWallBetweenThemBreaksTheLineAndOpenAirDoesNot()
     {
         using var open = WorldWith(OpenRoom, 40, out SensingEnemy seen, 200, 64);
-        Expect.True(seen.SeesPlayer);
+        Expect.True(seen.HasLine);
 
         using var walled = WorldWith(WalledRoom, 40, out SensingEnemy hidden, 200, 64);
-        Expect.False(hidden.SeesPlayer);
+        Expect.False(hidden.HasLine);
 
         // Over the wall's top the line is clear.
         Expect.True(walled.Room.HasClearLine(PixelPosition.FromWhole(40, 16), PixelPosition.FromWhole(200, 16)));
+    }
+
+    /// <summary>In a room that is not dark an enemy sees a player within its reach and in a clear line; in a dark one, only one a light reaches, unless it sees in the dark.</summary>
+    [Check]
+    public void InADarkRoomAnEnemySeesOnlyAPlayerALightReaches()
+    {
+        using var world = new StandInWorld(OpenRoom).StartAt(40, 80);
+        Engine.Values.PlayerValues values = Core.StandInPlayer.StandardValues();
+        values.Light = new Engine.Values.LightData { Across = 24, Down = 24, Needs = "lantern" };
+        world.Assets.With(Core.StandInPlayer.ValuesFile, values.Serialize());
+        world.Assets.With("owl.json", """{ "health": 10, "contact_damage": 0, "sees_in_dark": true }""");
+        world.Room.Versions.Add(new Engine.World.RoomVersion { ResourceName = "night", Dark = true });
+        SensingEnemy enemy = world.Place(new SensingEnemy { Name = "Enemy" }, 200, 64);
+        SensingEnemy owl = world.Place(new SensingEnemy { Name = "Owl", DataFile = "owl.json" }, 200, 64);
+        world.Setup();
+        PixelPosition player = world.Player.Position;
+
+        Expect.True(world.Room.IsDark);
+        Expect.False(world.Room.IsLit(player));
+        Expect.True(enemy.HasLine, "the line is clear");
+        Expect.False(enemy.Sees(400, 400), "no light reaches the player");
+        Expect.True(owl.Sees(400, 400), "one that sees in the dark sees them");
+
+        // The player's own light, once they have what it needs, reaches less than 24 pixels about them.
+        world.Player.Inventory.Collect("lantern");
+        Expect.True(world.Room.IsLit(player));
+        Expect.True(world.Room.IsLit(PixelPosition.FromWhole(player.X.Whole + 23, player.Y.Whole - 23)));
+        Expect.False(world.Room.IsLit(PixelPosition.FromWhole(player.X.Whole + 24, player.Y.Whole)));
+        Expect.True(enemy.Sees(400, 400));
+        Expect.False(enemy.Sees(100, 400), "the player is beyond its reach");
+    }
+
+    /// <summary>A shot that carries a light lights where it lies, and no longer once it is gone.</summary>
+    [Check]
+    public void AShotThatCarriesALightLightsWhereItLies()
+    {
+        using var world = new StandInWorld(OpenRoom).StartAt(40, 80);
+        world.Room.Versions.Add(new Engine.World.RoomVersion { ResourceName = "night", Dark = true });
+        SensingEnemy enemy = world.Place(new SensingEnemy { Name = "Enemy" }, 200, 64);
+        world.Setup();
+        Expect.False(enemy.Sees(400, 400));
+
+        PixelPosition player = world.Player.Position;
+        var flare = Projectiles.Of(
+            new Hit(0, HitSide.Player, new HitKind("flare")), PixelPosition.FromWhole(player.X.Whole + 8, player.Y.Whole - 4), PixelVelocity.Zero,
+            new ProjectileSettings { Light = new Engine.Values.LightData { Across = 32, Down = 32 }, LastsUpdates = 5 }, world.Player);
+        world.Room.Spawn(flare);
+        Expect.True(world.Room.IsLit(player));
+        Expect.True(enemy.Sees(400, 400));
+
+        world.Step(10);
+        Expect.Equal(0, world.Room.Projectiles.Count);
+        Expect.False(world.Room.IsLit(player));
+        Expect.False(enemy.Sees(400, 400));
+    }
+
+    /// <summary>A layer of the room that darkens it makes it dark while it is on.</summary>
+    [Check]
+    public void ALayerThatDarkensTheRoomMakesItDarkWhileItIsOn()
+    {
+        using var world = new StandInWorld(OpenRoom).StartAt(40, 80);
+        world.Room.Layers.Add(new Engine.World.RoomLayer { ResourceName = "night", Darkens = true });
+        world.Setup();
+        Expect.False(world.Room.IsDark);
+        Expect.True(world.Room.IsLit(world.Player.Position));
+
+        world.Room.TurnLayer("night", on: true);
+        world.Step(1);
+        Expect.True(world.Room.IsDark);
+        Expect.False(world.Room.IsLit(world.Player.Position));
     }
 
     private static StandInWorld WorldWith(string[] rows, int playerX, out SensingEnemy enemy, int x, int y)
@@ -87,5 +157,7 @@ public partial class SensingEnemy : StandInEnemy
 
     public bool Faced => PlayerFacesIt;
 
-    public bool SeesPlayer => HasClearLineToPlayer();
+    public bool HasLine => HasClearLineToPlayer();
+
+    public bool Sees(int across, int down) => SeesPlayer(across, down);
 }

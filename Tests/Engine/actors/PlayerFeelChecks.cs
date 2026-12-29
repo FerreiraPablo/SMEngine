@@ -100,6 +100,50 @@ public sealed class PlayerFeelChecks
         Expect.True(dodger.Player.Inventory.Amount(Inventory.Energy) < energy, "a hit lands once the dodge is over");
     }
 
+    /// <summary>A dodge with a wait cannot be made again until the wait is over.</summary>
+    [Check]
+    public void ADodgeWithAWaitCannotBeMadeAgainUntilTheWaitIsOver()
+    {
+        using var world = new StandInWorld(TallRoom).StartAt(60, 144).Setup();
+        Engine.Values.PlayerValues values = world.Player.Values;
+        (values.DodgeAction, values.DodgeSpeed, values.DodgeUpdates, values.DodgeWaitUpdates) = (GameAction.Crawl.Name, 2, 4, 10);
+        world.Step(3);
+        world.Press(GameAction.Crawl);
+        Expect.True(world.Player.State is DodgingState, $"the state is {world.Player.State.GetType().Name}");
+        for (int update = 0; world.Player.State is DodgingState; update++)
+        {
+            world.Step(1);
+            Expect.True(update < 30, "the dodge does not end");
+        }
+
+        Expect.True(world.Player.WaitsToDodge);
+        world.Step(9);
+        world.Press(GameAction.Crawl);
+        Expect.False(world.Player.State is DodgingState, "ten updates after it ended the wait still holds");
+        world.Press(GameAction.Crawl);
+        Expect.True(world.Player.State is DodgingState, "on the eleventh it is over");
+    }
+
+    /// <summary>A dodge with a hit hurts what the body passes through, once.</summary>
+    [Check]
+    public void ADodgeWithAHitHurtsWhatItPassesThroughOnce()
+    {
+        using var world = new StandInWorld(TallRoom).StartAt(60, 144);
+        world.Assets.With("enemy.json", """{ "health": 100, "contact_damage": 0 }""");
+        var enemy = world.Place(new StandInEnemy { Name = "Enemy", DataFile = "enemy.json" }, 100, 136);
+        world.Setup();
+        Engine.Values.PlayerValues values = world.Player.Values;
+        (values.DodgeAction, values.DodgeSpeed, values.DodgeUpdates) = (GameAction.Crawl.Name, 4, 20);
+        values.DodgeHit = new Engine.Values.DodgeHitData { Damage = 25, Kinds = ["dash"] };
+        world.Step(3);
+
+        world.Press(GameAction.Crawl);
+        world.Step(25);
+
+        Expect.True(world.Player.Position.X.Whole > 116, "they passed through it");
+        Expect.Equal(75, enemy.Health.Current);
+    }
+
     /// <summary>Plainly a dash built by holding its action is kept when the action is let go; where the values say so it is lost.</summary>
     [Check]
     public void ADashIsLostAsItsActionIsLetGoWhereTheValuesSaySo()

@@ -35,7 +35,7 @@ public sealed record PlacedKind(string Name, string Script, Func<Node> Make, Fun
         Of<EntryPoint>(), Of<Trigger>(), Of<Relay>(), Of<Liquid>(), Of<ColourEffect>(), Of<OverlayEffect>(),
         Of<CameraZone>(), Of<ViewFloor>(), Of<RoomWatch>(), Of<SetupPatch>(),
         Of<LiquidBubbling>(), Of<ChasingLiquid>(), Of<TypedWords>(),
-        Of<Objects.BossEncounter>(), Of<Objects.HiddenArea>(),
+        Of<Objects.BossEncounter>(), Of<Objects.HiddenArea>(), Of<Objects.ConditionRegion>(),
         Of<Actors.Components.ActorVisual>(), Of<Actors.Components.SurfaceEmission>(),
         Of<Mods.ScriptedSequence>(),
     ];

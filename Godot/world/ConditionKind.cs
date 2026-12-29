@@ -55,4 +55,7 @@ public enum ConditionKind
     /// broken (#5355).
     /// </summary>
     BlockBroken,
+
+    /// <summary>Is the named layer of this room on (<see cref="RoomLayer"/>)? One asked to be switched during an update is as it was until the update ends.</summary>
+    LayerOn,
 }

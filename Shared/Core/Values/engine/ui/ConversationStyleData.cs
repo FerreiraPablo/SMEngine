@@ -34,6 +34,12 @@ public sealed partial class ConversationStyleData
     /// <summary>How far down the standard screen the words begin.</summary>
     public int WordsY { get; set; }
 
+    /// <summary>How far across the standard screen the answers to choose among begin; none for where the words begin.</summary>
+    public int? AnswersX { get; set; }
+
+    /// <summary>How far down the standard screen the answers to choose among begin; none for where the words begin.</summary>
+    public int? AnswersY { get; set; }
+
     /// <summary>How many updates each letter takes, until the words say otherwise.</summary>
     public int UpdatesPerLetter { get; set; } = 2;
 

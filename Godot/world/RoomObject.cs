@@ -22,13 +22,59 @@ namespace Engine.World;
 /// </remarks>
 [ModKind("object")]
 [ModOverridable]
-public abstract partial class RoomObject : Node2D, IRoomEntity, IPlaced, IReadsDefinition, Core.ISoundSource, IHasModCode
+public abstract partial class RoomObject : Node2D, IRoomEntity, IPlaced, IReadsDefinition, Core.ISoundSource, IHasModCode, IGivesLight
 {
+    /// <summary>The pixels the light it carries reaches, about its place (<see cref="RoomObjectValues.Light"/>); null for one that carries none. A kind whose light is put out and lit says when.</summary>
+    public virtual PixelRect? Lit => _values?.Light is { } light ? IGivesLight.Box(Position, light) : null;
+
     /// <inheritdoc/>
     (ContentLibrary Content, string File)? IHasModCode.ModCode => _room is null ? null : (_room.Content, Code.Length > 0 ? Code : _room.Content.CodeOfDefinition(DataFile));
 
     /// <inheritdoc/>
     public override void _ExitTree() => (this as IModded)?.LetGoOfCode();
+
+    /// <summary>The holds it has on the player, each let go as it leaves its room.</summary>
+    private readonly List<Hold> _holdsOnPlayer = [];
+
+    /// <summary>Lets go of every hold it has on the player, as it is taken out of its room (<see cref="Room.Remove"/>).</summary>
+    protected internal virtual void LetGoOfAll()
+    {
+        foreach (Hold hold in _holdsOnPlayer)
+            hold.LetGo();
+        foreach (Tether tether in _tethersOnPlayer)
+            tether.End();
+    }
+
+    /// <summary>The tethers it has on the player, each ended as it leaves its room.</summary>
+    private readonly List<Tether> _tethersOnPlayer = [];
+
+    /// <summary>
+    /// Keeps <paramref name="tether"/> as a tether of this object's on the player, as an enemy keeps one
+    /// (<see cref="Enemy.NewTether"/>): it is ended, if it ties, as the object leaves its room, and as the player does.
+    /// A hit that lands on the object is the object's to give it (<see cref="Tether.TakeHit"/>). Returns the tether.
+    /// </summary>
+    /// <param name="tether">The tether, which ties no one yet.</param>
+    /// <returns>The same tether, kept.</returns>
+    protected virtual Tether NewTether(Tether tether)
+    {
+        ArgumentNullException.ThrowIfNull(tether);
+        _tethersOnPlayer.Add(tether);
+        return tether;
+    }
+
+    /// <summary>
+    /// Keeps <paramref name="hold"/> as a hold of this object's on the player, as an enemy keeps one
+    /// (<see cref="Enemy.NewHold"/>): it is let go, if it holds, as the object leaves its room, and as the player does.
+    /// Returns the hold.
+    /// </summary>
+    /// <param name="hold">The hold, which has not begun.</param>
+    /// <returns>The same hold, kept.</returns>
+    protected virtual Hold NewHold(Hold hold)
+    {
+        ArgumentNullException.ThrowIfNull(hold);
+        _holdsOnPlayer.Add(hold);
+        return hold;
+    }
 
     /// <summary>
     /// The data file its values are read from (<see cref="Values"/>); none for a kind that takes nothing from one, as

@@ -18,7 +18,8 @@ namespace Engine.World;
 /// A thing is of a kind the room is made of (<see cref="PlacedKind"/>), or made from a definition, a data file that
 /// names the scene it is made from (<see cref="ContentLibrary.SceneOf"/>); <c>at</c> is its place, <c>parts</c> the
 /// things that stand on it, in the same form, and whatever else is named is a setting of its class
-/// (<see cref="PlacedSettings"/>). Mods are laid over a room's file key by key as over any data: one adds a thing,
+/// (<see cref="PlacedSettings"/>). A thing that stands in the room itself may name the <c>layer</c> of the room it is of
+/// (<see cref="RoomLayer"/>): it is not made as the room is built, and the room makes it while that layer is on. Mods are laid over a room's file key by key as over any data: one adds a thing,
 /// changes a setting of it, or takes it away by giving it as null.
 /// </summary>
 /// <param name="content">What gives the files, the mods laid over them.</param>
@@ -37,6 +38,9 @@ public sealed class RoomBuilder(ContentLibrary content, IReadOnlyList<PlacedKind
 
     /// <summary>What a room's file calls what a thing is, what defines it, where it stands, what stands on it, all the room's things, and the mod's code that takes the place of its own.</summary>
     internal const string Kind = "kind", Definition = "definition", At = "at", Parts = "parts", Things = "things", Code = "code";
+
+    /// <summary>What a room's file calls the layer of the room a thing is of (<see cref="RoomLayer"/>).</summary>
+    internal const string Layer = "layer";
 
     /// <summary>
     /// The settings a definition's path is given to, the first of them the thing made from it has: the type it is of, as an
@@ -80,7 +84,8 @@ public sealed class RoomBuilder(ContentLibrary content, IReadOnlyList<PlacedKind
     /// <param name="OnlyLook">What a look's <c>load_</c> function names it by; null for a thing play needs.</param>
     /// <param name="HandsSeen">Whether a look that takes its place is handed what it sees of it, not only its name.</param>
     /// <param name="Coded">Whether the room names code for it, so that it is made as the class whose members code answers.</param>
-    private sealed record Thing(string Name, string? Definition, PlacedKind? Kind, IReadOnlyList<Step> Steps, string? OnlyLook, bool HandsSeen, bool Coded);
+    /// <param name="Layer">The layer of the room it is of, which the room makes it for; null for a thing of none.</param>
+    private sealed record Thing(string Name, string? Definition, PlacedKind? Kind, IReadOnlyList<Step> Steps, string? OnlyLook, bool HandsSeen, bool Coded, string? Layer);
 
     /// <summary>What is done to a thing as it is made, in the order its file says it.</summary>
     private abstract record Step;
@@ -182,6 +187,7 @@ public sealed class RoomBuilder(ContentLibrary content, IReadOnlyList<PlacedKind
         bool coded = thing[Code] is JsonText && (made is RoomObject or Actors.Enemy);
         string? onlyLook = made is Looks.IOnlyLook only ? only.LookName : null;
         bool handsSeen = made is Looks.ISeenInItsPlace;
+        string? layer = null;
         try
         {
             foreach ((string setting, JsonValue value) in thing.Members)
@@ -199,6 +205,11 @@ public sealed class RoomBuilder(ContentLibrary content, IReadOnlyList<PlacedKind
                     case Parts:
                         steps.Add(new StandingOn(ThingsOf(value, $"{at}.{Parts}")));
                         break;
+                    case Layer:
+                        layer = TextOf(value, $"{at}.{Layer}");
+                        if (made is not (Node2D and IRoomEntity))
+                            throw Wrong($"{at}.{Layer}", value, "is the layer of a thing that does not live in a room, and is of none");
+                        break;
                     default:
                         steps.Add(SettingOf(made, setting, value, $"{at}.{setting}"));
                         break;
@@ -210,7 +221,7 @@ public sealed class RoomBuilder(ContentLibrary content, IReadOnlyList<PlacedKind
             made.Free();
         }
 
-        return new Thing(name, file, kind, steps, onlyLook, handsSeen, coded);
+        return new Thing(name, file, kind, steps, onlyLook, handsSeen, coded, layer);
     }
 
     /// <summary>The step that gives a thing one setting, its value read as the thing's class takes it.</summary>
@@ -246,6 +257,15 @@ public sealed class RoomBuilder(ContentLibrary content, IReadOnlyList<PlacedKind
                         // while no look takes its place (#5311), where it stands among the room's things, there when the
                         // thing would be. The editor shows it as it shows every thing.
                         Thing thing = parts.Things[at];
+                        // A thing of a layer is made by the room while its layer is on; the editor shows it as it shows every thing.
+                        if (thing.Layer is { } layer && !forEditing)
+                        {
+                            if (parent is not Room layered)
+                                throw new InvalidOperationException($"\"{thing.Name}\" names the layer \"{layer}\", but stands on \"{parent.Name}\": only a thing that stands in the room itself is of a layer.");
+                            layered.PlaceInLayer(layer, thing.Name, () => Made(thing));
+                            continue;
+                        }
+
                         if (!forEditing && parent is Room room && thing.OnlyLook is { } look)
                         {
                             Condition? present = thing.Steps.OfType<Setting>().FirstOrDefault(setting => setting.Property == (StringName)nameof(IPlaced.PresentWhen))?.Value.As<Condition>();

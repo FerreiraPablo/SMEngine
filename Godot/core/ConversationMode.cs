@@ -12,7 +12,10 @@ namespace Engine.Core;
 /// none holds nothing is said, and play goes on. Each line is typed out in a box, with the one speaking pictured
 /// beside it, as the game's style for conversations lays them out (<see cref="GameDefinition.ConversationFile"/>).
 /// The confirm action shows a line being typed whole, and goes on from a line shown whole to the next. After the last,
-/// the part's facts are recorded and control goes back to play.
+/// the part does what it says (its facts, an item's effect, a word told to the game), and then: where it ends in
+/// answers, those whose conditions hold are listed, up and down move among them, and confirm has the chosen one said;
+/// where it names a part to go on to, that is said; and otherwise the conversation is over, and control goes back to
+/// play, or to the mode the game gave for a word it was told (<see cref="GameDefinition.ConversationTold"/>).
 /// </summary>
 /// <remarks>
 /// It is asked for of the session (<see cref="GameSession.RequestConversation"/>), as a trigger with one to start does
@@ -40,6 +43,24 @@ public partial class ConversationMode : GameMode
 
     /// <summary>The picture of the one speaking.</summary>
     private TextureRect? _pictured;
+
+    /// <summary>Every part of the conversation's file.</summary>
+    private List<ConversationPart> _parts = [];
+
+    /// <summary>The list the answers are shown in.</summary>
+    private ChoiceList? _list;
+
+    /// <summary>The answers being chosen among; none while a part is being said.</summary>
+    private List<ConversationPart> _offered = [];
+
+    /// <summary>The mode control goes to as the conversation ends, where the game gave one for a word it was told; null for play.</summary>
+    private GameMode? _after;
+
+    /// <summary>The words of the answers being chosen among, by name, in the order listed; none while a part is being said.</summary>
+    public IReadOnlyList<string> Answers => [.. _offered.Select(answer => answer.Answer)];
+
+    /// <summary>Which of the answers is marked, counted from nought.</summary>
+    public int Chosen { get; private set; }
 
     /// <summary>A conversation laid over <paramref name="playing"/>.</summary>
     /// <param name="playing">The play it is had in, kept as it is meanwhile.</param>
@@ -70,7 +91,8 @@ public partial class ConversationMode : GameMode
         if (styleFile.Length == 0)
             throw new InvalidOperationException($"The conversation \"{_file}\" was asked for, and the game names no style for conversations (GameDefinition.ConversationFile).");
         ConversationStyleData style = Session.Content.Data<ConversationStyleData>(styleFile);
-        _part = ConversationPart.ChosenOf(Session.Content, _file, _playing.Room);
+        _parts = ConversationPart.AllOf(Session.Content, _file);
+        _part = _parts.FirstOrDefault(part => !part.IsAnswer && (part.When is null || part.When.IsTrue(_playing.Room)));
         if (_part is null)
             return;
         var layer = new ScreenLayer { Name = "Conversation", Layer = 6 };
@@ -87,6 +109,8 @@ public partial class ConversationMode : GameMode
             UpdatesPerCharacter = style.UpdatesPerLetter, Sound = style.LetterSound, LettersPerSound = style.LettersPerSound, Marked = Do,
         };
         layer.AddChild(_words);
+        _list = new ChoiceList { Name = "Answers", Font = _words.Font, Position = new Vector2(style.AnswersX ?? style.WordsX, style.AnswersY ?? style.WordsY), Visible = false };
+        layer.AddChild(_list);
         Picture(_part.Portrait);
         SayNext();
     }
@@ -96,6 +120,12 @@ public partial class ConversationMode : GameMode
     {
         if (_part is null || _words is null)
             return _playing;
+        if (_offered.Count > 0)
+        {
+            Choose(input);
+            return this;
+        }
+
         _words.Step(Session.Sounds);
         if (!input.WasPressed(GameAction.Confirm))
             return this;
@@ -105,12 +135,79 @@ public partial class ConversationMode : GameMode
             return this;
         }
 
-        if (SayNext())
-            return this;
-        foreach (string fact in _part.Records)
-            Session.Progress.Record(fact);
-        return _playing;
+        return SayNext() ? this : EndPart(_part);
     }
+
+    /// <summary>
+    /// Does what <paramref name="part"/> does as its last line is gone on from, and goes on: to its answers, to the
+    /// part it names, or out of the conversation.
+    /// </summary>
+    /// <param name="part">The part that has all been said.</param>
+    /// <returns>The mode in control next.</returns>
+    private GameMode EndPart(ConversationPart part)
+    {
+        foreach (string fact in part.Records)
+            Session.Progress.Record(fact);
+        if (part.Does.Length > 0)
+            Actors.ItemEffect.Apply(Session.Content.Data<ItemEffectData>(part.Does), Session.Player.Inventory, Session.Progress);
+        if (part.Tells.Length > 0)
+            _after = Session.Definition.ConversationTold(_playing, part.Tells) ?? _after;
+
+        _offered = [.. part.Answers.Select(Part).Where(answer => answer.When is null || answer.When.IsTrue(_playing.Room))];
+        if (_offered.Count > 0)
+        {
+            Chosen = 0;
+            ShowAnswers();
+            return this;
+        }
+
+        if (part.Then.Length == 0)
+            return _after ?? _playing;
+        Say(Part(part.Then));
+        return this;
+    }
+
+    /// <summary>Moves the mark among the answers at up and down, and has the marked one said at confirm.</summary>
+    /// <param name="input">This update's input.</param>
+    private void Choose(GameInput input)
+    {
+        if (input.WasPressed(GameAction.Confirm))
+        {
+            ConversationPart chosen = _offered[Chosen];
+            _offered = [];
+            (_list ?? throw new InvalidOperationException("The conversation has no list to show answers in.")).Visible = false;
+            Say(chosen);
+            return;
+        }
+
+        int moved = (input.WasPressed(GameAction.Down) ? 1 : 0) - (input.WasPressed(GameAction.Up) ? 1 : 0);
+        if (moved == 0)
+            return;
+        Chosen = (Chosen + moved + _offered.Count) % _offered.Count;
+        ShowAnswers();
+    }
+
+    /// <summary>Lists the answers being chosen among, the marked one marked.</summary>
+    private void ShowAnswers()
+    {
+        ChoiceList list = _list ?? throw new InvalidOperationException("The conversation has no list to show answers in.");
+        list.Present([.. _offered.Select(answer => Session.Text.Get(answer.Answer))], Chosen);
+        list.Visible = true;
+    }
+
+    /// <summary>Begins saying <paramref name="part"/> from its first line, picturing who it says speaks, if it says.</summary>
+    /// <param name="part">The part.</param>
+    private void Say(ConversationPart part)
+    {
+        (_part, _line) = (part, -1);
+        if (part.Portrait.Length > 0)
+            Picture(part.Portrait);
+        SayNext();
+    }
+
+    /// <summary>The part of the conversation's file named <paramref name="name"/>.</summary>
+    private ConversationPart Part(string name) =>
+        _parts.Find(part => part.ResourceName == name) ?? throw new InvalidOperationException($"The conversation \"{_file}\" has no part named \"{name}\".");
 
     /// <summary>Begins typing the next line, where there is one.</summary>
     /// <returns>Whether there was one.</returns>

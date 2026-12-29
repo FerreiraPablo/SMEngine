@@ -49,6 +49,15 @@ public partial class PlayerValues
     /// </summary>
     public Dictionary<string, int>? StartingCapacities { get; set; }
 
+    /// <summary>
+    /// The rules by which the player's amounts drain and fill as play goes on, applied in the order written; none for
+    /// a player whose amounts change only as they are spent and given.
+    /// </summary>
+    public List<AmountRuleData>? AmountRules { get; set; }
+
+    /// <summary>The light the player carries, while they have the ability it needs; none for a player who carries none.</summary>
+    public LightData? Light { get; set; }
+
     /// <summary>How many slots the player's loadout has; none for no loadout.</summary>
     public int? LoadoutSlots { get; set; }
 
@@ -76,8 +85,30 @@ public partial class PlayerValues
     /// <summary>What the player must be able to do to dodge, by its name in the inventory; none for nothing.</summary>
     public string? DodgeNeeds { get; set; }
 
+    /// <summary>
+    /// The conditions the player may be put in, by name, each saying what it takes from them while it holds. None for
+    /// a player who is put in none.
+    /// </summary>
+    public Dictionary<string, PlayerConditionData>? Conditions { get; set; }
+
+    /// <summary>The condition a hit puts the player in as it hurts them, by the name of a kind the hit carries; none for none.</summary>
+    public Dictionary<string, HitConditionData>? HitConditions { get; set; }
+
+    /// <summary>How many updates pass after a dodge ends before the next may begin; none for no wait.</summary>
+    public int? DodgeWaitUpdates { get; set; }
+
+    /// <summary>The hit the player's body delivers through a dodge; none for a dodge that hurts nothing.</summary>
+    public DodgeHitData? DodgeHit { get; set; }
+
     /// <summary>The player's swing; none for a player who has none.</summary>
     public SwingData? Swing { get; set; }
+
+    /// <summary>
+    /// The player's other swings, by name, asked after <see cref="Swing"/> and in the order written: the first whose
+    /// action is pressed as it asks (<see cref="SwingData.Asked"/>), where the player is as it needs them
+    /// (<see cref="SwingData.InAir"/>), is struck. None for a player with no more than the one.
+    /// </summary>
+    public Dictionary<string, SwingData>? Swings { get; set; }
 
     /// <summary>Whether the player can crouch.</summary>
     public bool CanCrouch { get; set; } = true;

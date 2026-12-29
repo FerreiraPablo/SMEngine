@@ -1,5 +1,6 @@
 using Engine.Actors;
 using Engine.Input;
+using Engine.Shared;
 using Engine.Tests.World;
 using Engine.Values;
 
@@ -118,5 +119,83 @@ public sealed class MeleeChecks
         Expect.True(stopped > 0);
         Expect.Equal(80, enemy.Health.Current);
         Expect.False(with.Room.IsStoppedBriefly);
+    }
+
+    /// <summary>Of two swings on one action, the one asked by a tap is struck as a short press is let go, and the one asked by holding once the action has been held its updates.</summary>
+    [Check]
+    public void ATapAndAHoldOfOneActionAskForDifferentSwings()
+    {
+        static Dictionary<string, SwingData> Both()
+        {
+            SwingData light = Swing(), heavy = Swing();
+            (light.Damage, light.Asked, light.HeldUpdates) = (5, SwingAsk.Tapped, 6);
+            (heavy.Damage, heavy.Asked, heavy.HeldUpdates) = (30, SwingAsk.Held, 6);
+            return new() { ["light"] = light, ["heavy"] = heavy };
+        }
+
+        using StandInWorld tapper = World(Swing(), out StandInEnemy tapped);
+        (tapper.Player.Values.Swing, tapper.Player.Values.Swings) = (null, Both());
+        tapper.Step(3);
+        tapper.Press(GameAction.Attack);
+        Expect.False(tapper.Player.State is SwingingState, "nothing is struck at the press itself");
+        tapper.Step(1);
+        Expect.True(tapper.Player.State is SwingingState, "the tap is struck as it is let go");
+        UpdatesUntilSwingEnds(tapper);
+        Expect.Equal(95, tapped.Health.Current);
+
+        using StandInWorld holder = World(Swing(), out StandInEnemy held);
+        (holder.Player.Values.Swing, holder.Player.Values.Swings) = (null, Both());
+        holder.Step(3);
+        holder.Press(GameAction.Attack);
+        holder.Step(4, GameAction.Attack);
+        Expect.False(holder.Player.State is SwingingState, "held for five updates, nothing is struck yet");
+        holder.Step(1, GameAction.Attack);
+        Expect.True(holder.Player.State is SwingingState, "held for six, the heavy one is");
+        UpdatesUntilSwingEnds(holder);
+        holder.Step(2);
+        Expect.False(holder.Player.State is SwingingState, "letting go of a long press is no tap");
+        Expect.Equal(70, held.Health.Current);
+    }
+
+    /// <summary>
+    /// A swing struck in the air is asked for only in the air, the player falls on through it, and they are sent upward
+    /// as it hurts something; one struck standing is not asked for in the air.
+    /// </summary>
+    [Check]
+    public void ASwingInTheAirIsStruckFallingAndBouncesOffWhatItHurts()
+    {
+        string[] tall = [.. Enumerable.Repeat(new string('.', 16), 9), new string('#', 16)];
+        SwingData down = new()
+        {
+            Action = GameAction.Attack.Name, Damage = 20, Kinds = ["blade"], InAir = true, Bounce = 4,
+            Poses = [new SwingPoseData { Updates = 40, X = -10, Y = 0, Width = 20, Height = 40 }],
+        };
+
+        using var world = new StandInWorld(tall).StartAt(96, 60);
+        world.Assets.With("enemy.json", """{ "health": 100, "contact_damage": 0 }""");
+        StandInEnemy enemy = world.Place(new StandInEnemy { Name = "Enemy", DataFile = "enemy.json" }, 96, 136);
+        world.Setup();
+        (world.Player.Values.Swing, world.Player.Values.Swings) = (Swing(), new() { ["down"] = down });
+        world.Step(2);
+        int from = world.Player.Position.Y.Whole;
+
+        world.Press(GameAction.Attack);
+        Expect.True(world.Player.State is SwingingState swinging && swinging.SwingOf(world.Player) == down, $"the state is {world.Player.State.GetType().Name}");
+        for (int update = 0; enemy.Health.Current == 100; update++)
+        {
+            world.Step(1);
+            Expect.True(update < 60, "the swing never lands");
+            Expect.True(world.Player.State is SwingingState, "the swing ended before it landed");
+        }
+
+        Expect.True(world.Player.Position.Y.Whole > from, "they fell on through it");
+        Expect.Equal(80, enemy.Health.Current);
+        Expect.True(world.Player.IsRising, "they are sent upward off what it hurt");
+
+        using var grounded = new StandInWorld(tall).StartAt(96, 144).Setup();
+        grounded.Player.Values.Swings = new() { ["down"] = down };
+        grounded.Step(3);
+        grounded.Press(GameAction.Attack);
+        Expect.False(grounded.Player.State is SwingingState, "on the ground it is not asked for");
     }
 }

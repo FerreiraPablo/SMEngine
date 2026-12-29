@@ -12,7 +12,11 @@ namespace Engine.Actors.Components;
 /// means to (<see cref="Keep"/>) and moves the hold on each update (<see cref="Step"/>): a struggle is counted where
 /// the hold can be struggled out of, and the drain is taken where it drains. It is let go by its holder
 /// (<see cref="LetGo"/>), by the struggle, and, for an enemy's (<see cref="Enemy.NewHold"/>), by the enemy's dying,
-/// being frozen or leaving the room, so that no holder has to remember to. A player who is dying is not given back
+/// being frozen or leaving the room, so that no holder has to remember to; and every hold is let go as the player
+/// leaves the room it took them in. Several may hold the player at once: they struggle against one at a time, the
+/// first that took them and can be struggled out of, so that the struggles needed are those of all together, and
+/// they are given back control as the last lets go. Each keeps them where it means to, and the last to do so on an
+/// update has them there. A player who is dying is not given back
 /// control as they are let go; and one taken as they were is given it back only while they are still held, since
 /// whatever has since taken them over gives it back itself.
 /// </remarks>
@@ -24,6 +28,12 @@ public sealed class Hold
 
     /// <summary>How many struggles break it; nothing for a hold that cannot be struggled out of.</summary>
     public int StrugglesToBreak { get; init; }
+
+    /// <summary>
+    /// The actions a new press of any of which is a struggle against it; none for the four ways, left, right, up and
+    /// down. One update counts one struggle, however many of them are pressed in it.
+    /// </summary>
+    public IReadOnlyList<GameAction>? StruggleActions { get; init; }
 
     /// <summary>The hit it saps the player with as it drains them; none for a hold that does not drain.</summary>
     public Hit? Drain { get; init; }
@@ -84,8 +94,7 @@ public sealed class Hold
         ArgumentNullException.ThrowIfNull(input);
         if (Held is not { } player)
             return false;
-        if (StrugglesToBreak > 0 && (input.WasPressed(GameAction.Left) || input.WasPressed(GameAction.Right)
-            || input.WasPressed(GameAction.Up) || input.WasPressed(GameAction.Down)) && ++_struggles >= StrugglesToBreak)
+        if (StrugglesToBreak > 0 && player.StrugglesAgainst(this) && IsStruggle(input) && ++_struggles >= StrugglesToBreak)
         {
             LetGo();
             return false;
@@ -106,9 +115,26 @@ public sealed class Hold
         if (Held is not { } player)
             return;
         Held = null;
-        if (_asTheyAre ? player.State is HeldState : !player.IsDying)
+
+        // One whom another hold still has stays held: the last hold to let go gives them back control.
+        bool stillHeld = player.NoteLetGoBy(this);
+        if (!stillHeld && (_asTheyAre ? player.State is HeldState : !player.IsDying))
             player.Release();
         LetGoOf?.Invoke();
+    }
+
+    /// <summary>Whether <paramref name="input"/> holds a new press that is a struggle against it (<see cref="StruggleActions"/>).</summary>
+    private bool IsStruggle(GameInput input)
+    {
+        if (StruggleActions is not { } actions)
+            return input.WasPressed(GameAction.Left) || input.WasPressed(GameAction.Right) || input.WasPressed(GameAction.Up) || input.WasPressed(GameAction.Down);
+        foreach (GameAction action in actions)
+        {
+            if (input.WasPressed(action))
+                return true;
+        }
+
+        return false;
     }
 
     private void Begin(Player player)
@@ -116,5 +142,6 @@ public sealed class Hold
         if (Held is not null)
             throw new InvalidOperationException("A hold that holds the player cannot take them again.");
         (Held, _struggles, _held, _asTheyAre) = (player, 0, 0, false);
+        player.NoteHeldBy(this);
     }
 }

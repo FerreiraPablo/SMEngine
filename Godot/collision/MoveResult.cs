@@ -29,6 +29,9 @@ public readonly record struct MoveResult(Pixels Moved, bool Blocked, bool Blocke
     /// </summary>
     public PixelRect? Reached { get; init; }
 
+    /// <summary>Whether what stopped the move was the edge of what its mover is kept within (<see cref="MoveOptions.KeptWithin"/>), and nothing of the room.</summary>
+    public bool StoppedByTether { get; init; }
+
     /// <summary>A move that went the whole way.</summary>
     /// <param name="moved">How far that was, its sign the way it went.</param>
     public static MoveResult Free(Pixels moved) => new(moved, false, false, null);

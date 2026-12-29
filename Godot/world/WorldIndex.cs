@@ -119,6 +119,10 @@ public sealed class WorldIndex
     /// <param name="entryPoint">The entry point's name.</param>
     public bool HasEntry(string room, string entryPoint) => _entryRooms.TryGetValue(entryPoint, out string? holds) && holds == room;
 
+    /// <summary>The exits along the edges of the room of the scene <paramref name="room"/> that where the rooms lie gives it (<see cref="WorldEdges"/>); none in a world not joined so.</summary>
+    /// <param name="room">The name the world knows the room by, its file's path.</param>
+    public IReadOnlyList<JoinedEdge> EdgesOf(string room) => [.. _exits.Values.OfType<JoinedEdge>().Where(edge => edge.Ref.Room == room)];
+
     /// <summary>The exit <paramref name="exit"/> as authored.</summary>
     /// <param name="exit">The exit, by its room's scene and its name there.</param>
     /// <returns>What its room's file says of it, for a passage to know before the room is made.</returns>
@@ -230,7 +234,8 @@ public sealed class WorldIndex
             index = own.FirstOrDefault(each => each.Rooms.SequenceEqual(all) && each.Rooms.All(content.IsOwn) && each.Definitions.All(content.IsOwn))?.Index;
         if (index is null)
         {
-            index = Of(all.Select(scene => definition.OutlineOf(scene, content)), content);
+            IEnumerable<RoomOutline> outlines = all.Select(scene => definition.OutlineOf(scene, content));
+            index = Of(definition.JoinsRoomsByPlace ? WorldEdges.Join(outlines) : outlines, content);
             string[] definitions = [.. content.DefinitionsRead];
             if (all.All(content.IsOwn) && definitions.All(content.IsOwn))
             {

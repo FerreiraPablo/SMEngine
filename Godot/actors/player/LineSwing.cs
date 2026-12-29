@@ -30,6 +30,25 @@ public sealed class LineSwing
     /// <summary>How long the line is, in pixels: drawn in or let out by whoever hangs.</summary>
     public double Length { get; set; }
 
+    /// <summary>
+    /// Reels the line in or pays it out by <paramref name="by"/> pixels, as whoever hangs does at a speed each update,
+    /// and no shorter than <paramref name="shortest"/> nor longer than <paramref name="longest"/>. The swing turns
+    /// on as it did: only its length changes.
+    /// </summary>
+    /// <param name="by">How much longer it gets, in pixels: less than nothing reels it in.</param>
+    /// <param name="shortest">The least length it is reeled in to, more than nothing.</param>
+    /// <param name="longest">The most it is paid out to, no less than <paramref name="shortest"/>.</param>
+    /// <returns>How much longer it got, which is nothing at the limit it was reeled toward.</returns>
+    public double Reel(double by, double shortest, double longest)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(shortest);
+        ArgumentOutOfRangeException.ThrowIfLessThan(longest, shortest);
+        double before = Length;
+        // A line already shorter or longer than its limits is not jumped to them: it only never goes further past.
+        Length = by < 0 ? Math.Min(before, Math.Max(shortest, before + by)) : Math.Max(before, Math.Min(longest, before + by));
+        return Length - before;
+    }
+
     /// <summary>Its angle from straight down, in radians, more than nothing to the right.</summary>
     public double Angle { get; private set; }
 

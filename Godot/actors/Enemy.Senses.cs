@@ -91,4 +91,15 @@ public abstract partial class Enemy
     /// </summary>
     /// <returns>True while nothing solid of the room lies between them.</returns>
     protected virtual bool HasClearLineToPlayer() => Room.HasClearLine(Position, Room.Player.Position);
+
+    /// <summary>
+    /// Whether it sees the player: they are within a box about it, the terrain leaves a clear line between them, and
+    /// the player's place is lit (<see cref="World.Room.IsLit"/>) or it sees in the dark (<see cref="Engine.Values.EnemyValues.SeesInDark"/>).
+    /// In a room that is not dark every place is lit.
+    /// </summary>
+    /// <param name="across">How near across, in pixels.</param>
+    /// <param name="down">How near up or down, in pixels.</param>
+    /// <returns>True while the player is that near, in a clear line, and where it can see them.</returns>
+    protected virtual bool SeesPlayer(int across, int down) =>
+        PlayerWithin(across, down) && HasClearLineToPlayer() && (Values.SeesInDark == true || Room.IsLit(Room.Player.Position));
 }
