@@ -9,6 +9,9 @@ public sealed class GameRandom
     /// <summary>The sequence the draws come from.</summary>
     private readonly IRandomSequence _sequence;
 
+    /// <summary>The sequence the draws come from, for what of the game changes the sequence itself, which the game that made it knows the kind of.</summary>
+    public IRandomSequence Sequence => _sequence;
+
     /// <summary>A generator drawing from <paramref name="sequence"/>.</summary>
     /// <param name="sequence">The game's sequence, which nothing else draws from.</param>
     public GameRandom(IRandomSequence sequence)

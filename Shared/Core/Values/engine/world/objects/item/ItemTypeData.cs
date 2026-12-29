@@ -52,6 +52,12 @@ public sealed partial class ItemTypeData
     /// <summary>Its sound.</summary>
     public string? Sound { get; set; }
 
+    /// <summary>The sound it is announced by where it is announced briefly, with no fanfare.</summary>
+    public string? BriefSound { get; set; }
+
+    /// <summary>The channel its brief sound is heard on; the items' own when not given.</summary>
+    public string? BriefSoundChannel { get; set; }
+
     /// <summary>How it is heard when held in a shell; as anywhere else when not given.</summary>
     public ItemInShellData? InShell { get; set; }
 

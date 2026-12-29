@@ -66,6 +66,15 @@ public sealed class ItemType
     public string Sound { get; private set; } = "";
 
     /// <summary>
+    /// The sound it is announced by where a game announces its items briefly, with no fanfare ("brief_sound"), by name;
+    /// empty for a type whose data gives none, which a game that announces briefly refuses.
+    /// </summary>
+    public string BriefSound { get; private init; } = "";
+
+    /// <summary>The channel <see cref="BriefSound"/> is heard on ("brief_sound_channel"): the items' own unless its data names another.</summary>
+    public string BriefSoundChannel { get; private init; } = ItemAnnouncement.ItemsChannel;
+
+    /// <summary>
     /// The kind as it is collected from a shell (<see cref="Item.LiesInShell"/>): itself, but for the sound and the
     /// fanfare its data's "in_shell" gives.
     /// </summary>
@@ -110,6 +119,8 @@ public sealed class ItemType
             Fanfare = data.Fanfare ?? "",
             MessageHoldUpdates = data.MessageHoldUpdates ?? 0,
             Sound = data.Sound ?? "",
+            BriefSound = data.BriefSound ?? "",
+            BriefSoundChannel = data.BriefSoundChannel ?? ItemAnnouncement.ItemsChannel,
             StruckBy = [.. (data.StruckBy ?? []).Select(kind => new HitKind(kind))],
         };
         if (type.GrantsEquipment.Length == 0 && type.Expands.Length == 0)

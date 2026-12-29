@@ -13,7 +13,25 @@ public readonly record struct ItemAnnouncement(string Sound, string SoundChannel
 {
     /// <summary>The item type's own: its sound, its fanfare and its message's hold.</summary>
     /// <param name="type">What was collected, as it lay: for one held in a shell, its type as a shell holds it.</param>
-    public static ItemAnnouncement Of(ItemType type) => new(type.Sound, "objects", type.Fanfare, type.MessageHoldUpdates);
+    public static ItemAnnouncement Of(ItemType type) => new(type.Sound, ItemsChannel, type.Fanfare, type.MessageHoldUpdates);
+
+    /// <summary>The channel an item's own sounds are asked for among: the room's objects'.</summary>
+    public const string ItemsChannel = "objects";
+
+    /// <summary>
+    /// The item type's brief one: its brief sound on that sound's channel, no fanfare, and its message held for
+    /// <paramref name="holdUpdates"/>.
+    /// </summary>
+    /// <param name="type">What was collected.</param>
+    /// <param name="holdUpdates">How many updates the message stays up before it can be dismissed.</param>
+    /// <exception cref="InvalidDataException">The type's data gives it no brief sound.</exception>
+    public static ItemAnnouncement Brief(ItemType type, int holdUpdates)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        if (type.BriefSound.Length == 0)
+            throw new InvalidDataException($"The item \"{type.Name}\" is announced briefly and its data gives no \"brief_sound\".");
+        return new(type.BriefSound, type.BriefSoundChannel, "", holdUpdates);
+    }
 
     /// <summary>
     /// Announces an item: its sound asked for, heard from <paramref name="from"/> (none for no one place), and

@@ -581,6 +581,15 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
     /// <summary>Whether the player is dying: their energy is gone, nothing saved them, and the game plays their death.</summary>
     public virtual bool IsDying => State is DyingState;
 
+    /// <summary>Whether something holds the player as they were (<see cref="HeldState"/>).</summary>
+    public virtual bool IsHeld => State is HeldState;
+
+    /// <summary>The state the player plays: the one they were held in while something holds them, their own otherwise.</summary>
+    public virtual PlayerState StatePlayed => State is HeldState held ? held.Was : State;
+
+    /// <summary>Whether a station has hold of the player (<see cref="UsingStationState"/>).</summary>
+    public virtual bool IsUsingStation => State is UsingStationState;
+
     /// <summary>Whether the player cannot be hurt just now, having just been hurt.</summary>
     public virtual bool IsInvincible => _invincible.IsRunning;
 
