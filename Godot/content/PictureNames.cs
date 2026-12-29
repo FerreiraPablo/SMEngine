@@ -284,16 +284,15 @@ public sealed class PictureNames
         {
             try
             {
-                foreach ((string name, bool? byId) in NamesIn(layer))
-                {
-                    given.Add(name);
-                    if (byId is { } id)
-                        stored.TryAdd(name, id);
-                }
-
                 var list = new PictureNamesLayer();
                 list.Deserialize(layer);
                 lists.Add(list);
+                foreach ((string name, PictureNameLayer picture) in list.Pictures ?? [])
+                {
+                    given.Add(name);
+                    if (picture.Id is not null || picture.Parts is not null)
+                        stored.TryAdd(name, picture.Id is not null);
+                }
             }
             catch (Engine.Json.JsonReadException exception)
             {
@@ -343,46 +342,6 @@ public sealed class PictureNames
         foreach ((string name, Godot.Vector2I size) in sizes)
             allSizes[name] = size;
         return new PictureNames(allIds, allSizes, allParts, source, GivenBy) { _laid = _laid };
-    }
-
-    /// <summary>
-    /// The names a list <paramref name="layer"/> gives, whatever of each it gives, and whether it gives each an id
-    /// (true), the parts it is drawn from (false) or neither: a mod's list may give a name its id alone, the rest of it
-    /// the tree's.
-    /// </summary>
-    /// <param name="layer">The text of the list.</param>
-    /// <exception cref="Engine.Json.JsonReadException">The list is not JSON.</exception>
-    private static List<(string Name, bool? ById)> NamesIn(string layer)
-    {
-        var names = new List<(string Name, bool? ById)>();
-        var reader = new Engine.Json.JsonReader(layer);
-        reader.BeginObject();
-        while (reader.NextProperty(out string key))
-        {
-            if (key != "pictures")
-            {
-                reader.SkipValue();
-                continue;
-            }
-
-            reader.BeginObject();
-            while (reader.NextProperty(out string name))
-            {
-                bool? byId = null;
-                reader.BeginObject();
-                while (reader.NextProperty(out string value))
-                {
-                    if (value is "id" or "parts")
-                        byId ??= value == "id";
-                    reader.SkipValue();
-                }
-
-                names.Add((name, byId));
-            }
-        }
-
-        reader.End();
-        return names;
     }
 
     /// <summary>The tree's own values of the name <paramref name="name"/>, as its list gives them; null for a name it has not.</summary>

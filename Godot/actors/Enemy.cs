@@ -308,6 +308,13 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IMeetsShot
     /// <summary>The gameplay random generator.</summary>
     protected virtual GameRandom Random => Room.Random;
 
+    /// <summary>
+    /// Reads its values as it does when it enters a room, in no room, for what is wrong in them: what an editor asks
+    /// of an enemy's data before it lets the enemy be placed.
+    /// </summary>
+    /// <param name="content">The files they are read from.</param>
+    public virtual void TryValues(ContentLibrary content) => ReadDefinition(content);
+
     /// <summary>Reads its values from its data file, as <paramref name="content"/> gives it.</summary>
     /// <param name="content">The game's content, the mods played with laid over it.</param>
     protected virtual void ReadDefinition(ContentLibrary content)
