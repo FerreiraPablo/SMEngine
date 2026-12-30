@@ -18,8 +18,109 @@ public sealed class GameSession
     /// <summary>The picture the mode in control is shown in.</summary>
     private readonly GamePicture _host;
 
-    /// <summary>The player, once one has been asked for.</summary>
+    /// <summary>The player, once one has been asked for: the first of the players, whom the world is played about.</summary>
     private Player? _player;
+
+    /// <summary>The players of this session in their order, the first being <see cref="Player"/>: one in a one-player game,
+    /// more where players have joined (<see cref="AddPlayer"/>). Every one of them lasts the session, as the first does.</summary>
+    private readonly List<Player> _players = [];
+
+    /// <summary>The players of this session, in their order: the first is <see cref="Player"/>, the one the world is
+    /// played about and the menus are played with. The rest are joined in co-operative play, each with their own input,
+    /// their own energy and the same arsenal as the first.</summary>
+    public IReadOnlyList<Player> Players => _players;
+
+    /// <summary>The place of <paramref name="player"/> among <see cref="Players"/>, or -1 where they are not one of them.</summary>
+    /// <param name="player">The player asked about.</param>
+    public int PlayerSlot(Player player)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        return _players.IndexOf(player);
+    }
+
+    /// <summary>Whether this session is played co-operatively: its game allows more than one player, and its inputs come
+    /// from the devices rather than a recording or a check, which are one player's by their nature.</summary>
+    public bool Coop => Definition.MaxPlayers > 1;
+
+    /// <summary>The energy each player had when this session's game was loaded, by their place among <see cref="Players"/>;
+    /// null where none was loaded, or none was kept. A player made here takes theirs from it, each once.</summary>
+    public List<int>? PendingPlayerEnergies { get; internal set; }
+
+    /// <summary>The intents of the update being played, by a player's place among <see cref="Players"/>, where play is
+    /// co-operative: the first player's are the update's own input, and the rest are theirs alone. Empty in a one-player
+    /// game and between updates.</summary>
+    public IReadOnlyList<GameInput> CoopInputs { get; internal set; } = [];
+
+    /// <summary>Which device, by Godot's number for it (-1 for the keys), plays as each place among <see cref="Players"/>,
+    /// where play is co-operative: settled by the devices as they press Start, and kept while the session lasts.</summary>
+    internal Dictionary<int, int> CoopDeviceSlots { get; } = [];
+
+    /// <summary>The devices that have pressed Start to join, by Godot's number for each, and were given a place no player
+    /// has been made for yet, in the order they pressed.</summary>
+    internal Queue<int> CoopPendingJoins { get; } = [];
+
+    /// <summary>The controller playing as the first player beside the keys, where one has taken hold of play by
+    /// pressing Start in the menus: kept for the session though it goes and comes again under its number, so no other
+    /// controller takes the first player's place from them. Null while the first player plays by the keys alone, where
+    /// any controller pressing Start in play joins as the next player instead.</summary>
+    private int? _slot0PadDevice;
+
+    /// <summary>The controller that took hold of play as the first player's in the menus, by Godot's number for it;
+    /// null while the first player plays by the keys alone. Kept for the session through every game begun after.</summary>
+    internal int? FirstPlayerPad
+    {
+        get => _slot0PadDevice;
+        set => _slot0PadDevice = value;
+    }
+
+    /// <summary>The places whose player, dead and waited out, pressed Start to come back on an update play could not
+    /// answer it on, as beneath a message or a passage: kept until play answers them, as joins are kept.</summary>
+    internal HashSet<int> CoopRespawnPressedSlots { get; } = [];
+
+    /// <summary>Takes the device that has waited longest to join, or null where none waits.</summary>
+    internal int? TakePendingJoin() => CoopPendingJoins.Count > 0 ? CoopPendingJoins.Dequeue() : null;
+
+    /// <summary>Puts <paramref name="device"/> back at the head of those waiting to join, where play would not let them in yet.</summary>
+    /// <param name="device">Godot's number for the device.</param>
+    internal void RequeueJoin(int device)
+    {
+        int[] rest = [.. CoopPendingJoins];
+        CoopPendingJoins.Clear();
+        CoopPendingJoins.Enqueue(device);
+        foreach (int waiting in rest)
+            CoopPendingJoins.Enqueue(waiting);
+    }
+
+    /// <summary>Gives <paramref name="player"/> an energy count of their own: what a loaded game kept for their place
+    /// among <see cref="Players"/>, or full, where it kept none.</summary>
+    /// <param name="player">A player of this session, in a room, whose capacity is settled.</param>
+    internal void GiveOwnEnergy(Player player)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        int slot = PlayerSlot(player);
+        // What a loaded game kept for them, where they had any: none kept, or none left, joins at full energy.
+        if (PendingPlayerEnergies is { } pending && slot >= 0 && slot < pending.Count && pending[slot] > 0)
+            player.SetOwnEnergy(pending[slot]);
+        else
+            player.SetOwnEnergy(player.EnergyCapacity);
+    }
+
+    /// <summary>Makes another player, joined to this session's game: one they have not had, carrying the first player's
+    /// arsenal whole (<see cref="Player.ShareInventoryWith"/>) and with energy of their own, full or as a loaded game
+    /// kept for them. The first player's energy becomes their own at the same moment, holding what they have. Null
+    /// where the first is already here and every place is taken, or the game is one player's.</summary>
+    public Player? AddPlayer()
+    {
+        if (!Coop || _players.Count >= Definition.MaxPlayers)
+            return null;
+        Player first = Player;
+        Player made = NewPlayer();
+        made.ShareInventoryWith(first.Inventory);
+        if (!first.HasOwnEnergy)
+            first.TrackOwnEnergy();
+        _players.Add(made);
+        return made;
+    }
 
     /// <summary>
     /// Starts a session of <paramref name="definition"/>'s game, showing its modes in <paramref name="host"/> and
@@ -345,6 +446,13 @@ public sealed class GameSession
     {
         Progress = new Progress();
         EnemyPasses = 0;
+        PendingPlayerEnergies = null;
+        CoopInputs = [];
+        CoopDeviceSlots.Clear();
+        CoopPendingJoins.Clear();
+        CoopRespawnPressedSlots.Clear();
+        // The controller that took hold of play in the menus stays the first player's: starting a game, or a game
+        // begun again, does not take it from them, as no mode's change takes the controller played on from a player.
         LetPlayerGo();
 
         // The view's measure of how far the player last moved across starts again with the new player.
@@ -372,11 +480,21 @@ public sealed class GameSession
         Player before = Player;
         Player made = NewPlayer();
         made.Inventory.TakeAllOf(before.Inventory);
+        if (before.HasOwnEnergy)
+            made.SetOwnEnergy(before.EnergyNow);
 
         // As when the game begins again: a player left in a room goes with the room; one in no room is done with here.
         if (before.GetParent() is null)
             before.Free();
         _player = made;
+        if (_players.Count > 0)
+            _players[0] = made;
+        else
+            _players.Add(made);
+        // Players joined to the game carry the made player's arsenal henceforth, as they carried the one's before, keeping
+        // the energy of their own they had.
+        foreach (Player joined in _players.Skip(1))
+            joined.ShareInventoryWith(made.Inventory);
 
         // The view's measure of how far the player last moved across starts again with the new player.
         Camera.TakePlayerAsNew();
@@ -490,13 +608,34 @@ public sealed class GameSession
     /// </summary>
     internal void LetPlayerGo()
     {
-        if (_player is not null && GodotObject.IsInstanceValid(_player) && _player.GetParent() is null)
-            _player.Free();
+        foreach (Player player in _players)
+        {
+            if (GodotObject.IsInstanceValid(player) && player.GetParent() is null)
+                player.Free();
+        }
+
+        _players.Clear();
         _player = null;
     }
 
-    /// <summary>The player. One lasts the whole session, going from room to room.</summary>
-    public Player Player => _player ??= NewPlayer();
+    /// <summary>The player. One lasts the whole session, going from room to room: the first of <see cref="Players"/>, made
+    /// when first asked for, as every player joined afterwards is made by <see cref="AddPlayer"/>.</summary>
+    public Player Player
+    {
+        get
+        {
+            if (_player is null)
+            {
+                _player = NewPlayer();
+                if (_players.Count == 0)
+                    _players.Add(_player);
+                else
+                    _players[0] = _player;
+            }
+
+            return _player;
+        }
+    }
 
     /// <summary>A player as the game's definition makes one, of the class a mod's code may answer for, as one may be switched on while they are played, whose equipment lets them do what the assets now say it does.</summary>
     private Player NewPlayer()
@@ -727,7 +866,11 @@ public sealed class GameSession
     /// <summary>The player comes into <paramref name="room"/> by <paramref name="entryPoint"/>.</summary>
     /// <param name="room">The room's file, by its path in the assets tree.</param>
     /// <param name="entryPoint">The entry point's name; empty for a place given.</param>
-    public void EnteredRoom(string room, string entryPoint) => LastArrival = new RoomArrival(room, entryPoint);
+    public void EnteredRoom(string room, string entryPoint)
+    {
+        LastArrival = new RoomArrival(room, entryPoint);
+        GameLog.Write($"[update {UpdateNumber}] room: {room} @ {entryPoint} (players={_players.Count})");
+    }
 
     /// <summary>
     /// The number of the update being played, counted from the session's start whatever the clock counts: for telling
@@ -802,6 +945,184 @@ public sealed class GameSession
         }
 
         Step(input);
+    }
+
+    /// <summary>Plays one update co-operatively, by what each device did in it (<paramref name="byDevice"/>, by Godot's
+    /// number for the device, -1 for the keys): the first player's devices are the keys and the one controller that
+    /// took hold of play in the menus by pressing Start there, together, as one player's devices always have been
+    /// together; every other controller plays as the player it has joined as, by pressing Start, which puts them in
+    /// the room as play plays them. Each player's intents
+    /// are worked out here, the first player's played as the update's own input, and the rest kept for play to play
+    /// them by (<see cref="CoopInputs"/>), each settled by their own scheme in their own situation.</summary>
+    /// <param name="byDevice">What each device did in this update, before a control scheme says what it meant.</param>
+    public void StepCoop(IReadOnlyDictionary<int, InputSample> byDevice)
+    {
+        ArgumentNullException.ThrowIfNull(byDevice);
+
+        // The first player's controller, once one has taken hold of play in the menus (below), kept for the session
+        // though it goes and comes again: no controller is the first player's merely for being first read, so a pad
+        // pressing Start in play joins as the next player even where the first player plays by the keys alone.
+        int? slot0Pad = _slot0PadDevice;
+        // A device gone since it asked to join asks no more: its place is still theirs to take by pressing Start again.
+        if (CoopPendingJoins.Count > 0)
+        {
+            int[] waiting = [.. CoopPendingJoins.Where(device => byDevice.ContainsKey(device))];
+            CoopPendingJoins.Clear();
+            foreach (int device in waiting)
+                CoopPendingJoins.Enqueue(device);
+        }
+
+        // A controller, not yet playing as anyone, takes its place: in the menus, the first controller to do anything
+        // at all takes hold of play as the first player's controller, the one a player uses to start the game and
+        // play it, and which stays theirs for the session through every game begun after; in play, any other
+        // controller pressing Start joins as the next player in the order they press, kept for play to put a player
+        // in the room for it, and spawning when play itself is in control. The keys alone need no controller taken
+        // hold of: pads joining in play join beside a first player on the keys as on their own pad. It is settled
+        // before this update's first player is read, so the press that takes hold of play is play's own.
+        if (Definition.CoopLive(this))
+        {
+            bool inPlay = ModeOver<PlayingMode>() is not null;
+            foreach (int device in byDevice.Keys.OrderBy(device => device))
+            {
+                if (device < 0 || device == slot0Pad || CoopDeviceSlots.ContainsKey(device) || CoopPendingJoins.Contains(device))
+                    continue;
+                InputSample own = byDevice[device];
+                bool startPressed = own.Pressed.Contains(GameAction.Pause.Name);
+                if (_slot0PadDevice is null && !inPlay && own.Pressed.Count > 0)
+                {
+                    _slot0PadDevice = device;
+                    slot0Pad = device;
+                    GD.Print($"[coop] controller {device} bound as Player 1");
+                    continue;
+                }
+
+                if (!inPlay || !startPressed)
+                    continue;
+                if (_players.Count + CoopPendingJoins.Count >= Definition.MaxPlayers)
+                    continue;
+                CoopPendingJoins.Enqueue(device);
+                GD.Print($"[coop] controller {device} requested join");
+            }
+        }
+
+        InputSample keys = byDevice.GetValueOrDefault(-1) ?? InputSample.None;
+        InputSample slot0 = slot0Pad is { } pad && byDevice.TryGetValue(pad, out InputSample? padSample)
+            ? MergeSamples(keys, padSample)
+            : keys;
+
+        GameInput primary;
+        try
+        {
+            primary = Schemes.IntentsOf(slot0);
+        }
+        catch (Exception exception) when (ModFailure.Of(exception, Mods, Content) is { } failure)
+        {
+            SetSchemeAside(failure, exception);
+            primary = GameInput.None;
+        }
+
+        var inputs = new List<GameInput> { primary };
+        for (int slot = 1; slot < _players.Count; slot++)
+        {
+            int? device = null;
+            foreach ((int assigned, int assignedSlot) in CoopDeviceSlots)
+            {
+                if (assignedSlot == slot)
+                {
+                    device = assigned;
+                    break;
+                }
+            }
+            InputSample sample = device is { } padDevice && byDevice.TryGetValue(padDevice, out InputSample? own) ? own : InputSample.None;
+            GameInput intents;
+            try
+            {
+                intents = Schemes.IntentsOfFor(sample, _players[slot]);
+            }
+            catch (Exception exception) when (ModFailure.Of(exception, Mods, Content) is { } failure)
+            {
+                SetSchemeAside(failure, exception);
+                intents = GameInput.None;
+            }
+
+            inputs.Add(intents);
+        }
+
+        // A dead player's Start (including Player 1's), waited out, is kept where play cannot answer it this update,
+        // as beneath a message or a passage: play answers it when it can, and no press is lost there.
+        for (int slot = 0; slot < _players.Count; slot++)
+        {
+            Player player = _players[slot];
+            if (!player.IsDeadWaiting)
+            {
+                CoopRespawnPressedSlots.Remove(slot);
+                continue;
+            }
+
+            if (player.DeadWaitingFor >= World.Room.RespawnWaitUpdates && inputs[slot].WasPressed(GameAction.Pause))
+                CoopRespawnPressedSlots.Add(slot);
+        }
+
+        CoopInputs = inputs;
+        // When a modal screen is open (pause, options, equipment, save/refill prompts, item messages, etc.),
+        // merge every joined player's input so the player who opened it — or any player — can control the menu.
+        GameInput modeInput = primary;
+        if (Definition.CoopLive(this) && _players.Count > 1 && Mode is not PlayingMode)
+        {
+            InputSample menuSample = slot0;
+            bool merged = false;
+            foreach (int assignedDevice in CoopDeviceSlots.Keys)
+            {
+                if (assignedDevice != slot0Pad && byDevice.TryGetValue(assignedDevice, out InputSample? followerSample))
+                {
+                    menuSample = MergeSamples(menuSample, followerSample);
+                    merged = true;
+                }
+            }
+
+            if (merged)
+            {
+                try
+                {
+                    modeInput = Schemes.IntentsOf(menuSample);
+                }
+                catch (Exception exception) when (ModFailure.Of(exception, Mods, Content) is { } failure)
+                {
+                    SetSchemeAside(failure, exception);
+                    modeInput = primary;
+                }
+            }
+        }
+
+        try
+        {
+            Step(modeInput);
+        }
+        finally
+        {
+            CoopInputs = [];
+        }
+    }
+
+    /// <summary>Two devices' samples as one player's, as the keys and a controller together always were: every input
+    /// either did, either's pushes where they push, the keys' pointer and fingers beside.</summary>
+    /// <param name="keys">The keys' sample.</param>
+    /// <param name="pad">The controller's sample.</param>
+    private static InputSample MergeSamples(InputSample keys, InputSample pad)
+    {
+        var pushes = new Dictionary<string, Push>(keys.Pushes);
+        foreach ((string name, Push push) in pad.Pushes)
+            pushes[name] = push;
+        return new InputSample(
+            keys.Down.Union(pad.Down).ToHashSet(),
+            keys.Pressed.Union(pad.Pressed).ToHashSet(),
+            [.. keys.ButtonsPressed, .. pad.ButtonsPressed],
+            keys.Pointer,
+            keys.Touches,
+            pushes)
+        {
+            PressedAgain = keys.PressedAgain.Union(pad.PressedAgain).ToHashSet(),
+        };
     }
 
     /// <summary>Sets aside the mod whose control scheme failed as <paramref name="failure"/> says, which <paramref name="exception"/> is, to tell of it.</summary>
@@ -942,6 +1263,10 @@ public sealed class GameSession
         _untold = null;
         return untold is null ? null : Definition.CreateModFailureMode(untold);
     }
+
+    /// <summary>Puts <paramref name="next"/> in control, with what it is laid over, and lets go of what it is not.</summary>
+    /// <param name="next">The mode, new or one that was kept beneath the mode that finished.</param>
+    public void SwitchMode(GameMode next) => GiveControl(next);
 
     /// <summary>Puts <paramref name="next"/> in control, with what it is laid over, and lets go of what it is not.</summary>
     /// <param name="next">The mode, new or one that was kept beneath the mode that finished.</param>

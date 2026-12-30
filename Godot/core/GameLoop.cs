@@ -106,6 +106,11 @@ public partial class GameLoop : Node
     /// <param name="held">False as this is called; set true, no update is played on this call of Godot's.</param>
     partial void Holds(ref bool held);
 
+    /// <summary>Whether the build is recording the player's inputs: <paramref name="recording"/> is set where it is, and
+    /// co-operative play, which a recording does not hold, is not played while it is.</summary>
+    /// <param name="recording">False as this is called; set true where the build records.</param>
+    partial void Recording(ref bool recording);
+
     /// <summary>What the build does once a frame's updates took <paramref name="microseconds"/> and the window and renderer are set.</summary>
     /// <param name="microseconds">How long the one update just played took, by the wall clock.</param>
     partial void Updated(ulong microseconds);
@@ -182,12 +187,34 @@ public partial class GameLoop : Node
         IInputSource source = _source ?? throw new InvalidOperationException("The game loop has not been started.");
         long update = Session.UpdateNumber + 1;
         Updating(update);
-        InputSample sampled = input.Sample(Session.Schemes);
-        Sampled(update, sampled);
-        Session.Step(sampled);
+        // Co-operative play is sampled device by device, where it is live and the inputs are the player's own
+        // devices: never where a recording is being made or played, which are one player's, and never where the
+        // game holds play to its own.
+        bool recording = false;
+        Recording(ref recording);
+        if (source is MappedDevices && !recording
+            && (Session.Definition.CoopLive(Session) || Session.Players.Count > 1))
+        {
+            Session.StepCoop(input.SampleByDevice(Session.Schemes));
+        }
+        else
+        {
+            InputSample sampled = input.Sample(Session.Schemes);
+            Sampled(update, sampled);
+            Session.Step(sampled);
+        }
         if (Session.Sounds.TakeRumble() is { } rumble && Session.Definition.FeelsRumbles(Session))
             source.Feel(rumble);
         Played();
+    }
+
+    public override void _UnhandledKeyInput(InputEvent @event)
+    {
+        if (_session is { } session && @event is InputEventKey { Pressed: true, Echo: false } keyEvent)
+        {
+            if (session.Definition.OnQuickHotkey(session, keyEvent.Keycode))
+                GetViewport()?.SetInputAsHandled();
+        }
     }
 
     /// <summary>
@@ -196,6 +223,7 @@ public partial class GameLoop : Node
     /// </summary>
     public override void _Ready()
     {
+        GameLog.InstallHooks();
         if (_session is not null)
             return;
         try
@@ -460,6 +488,10 @@ public partial class GameLoop : Node
     {
         // Through Godot's own printing, so that it reaches the log file as well as standard error: an exported game has
         // no console, and the log is all that is left of it.
+        string context = _session is { } s
+            ? $"Fail (update={s.UpdateNumber}, mode={s.Mode?.GetType().Name ?? "none"}, room={s.RoomInPlay?.Scene ?? "none"}, players={s.Players.Count})"
+            : "Fail (no session)";
+        GameLog.Error(context, exception);
         GD.PrintErr(exception.ToString());
         SetPhysicsProcess(false);
         GetTree().Quit(1);

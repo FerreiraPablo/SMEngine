@@ -228,15 +228,25 @@ public partial class Station : RoomObject, IShowsWork
     private bool _asking;
 
     /// <summary>
-    /// Whether one stood in has been used or refused since the room was set up, or the room was entered in it, so that it takes
-    /// no one until the room is entered anew.
+    /// Whether each player stood in has been used or refused since the room was set up, or the room was entered in it, so that it takes
+    /// that player no more until the room is entered anew; another player is taken all the same.
     /// </summary>
-    private bool _usedThisVisit;
+    private readonly Dictionary<Player, bool> _usedThisVisitBy = [];
 
     /// <summary>
-    /// Whether the player left a save made unasked and is still to step out of the station before it takes them again.
+    /// Whether each player left a save made unasked and is still to step out of the station before it takes them again.
     /// </summary>
-    private bool _toStepOut;
+    private readonly Dictionary<Player, bool> _toStepOutBy = [];
+
+    /// <summary>Whether <paramref name="player"/> has used or refused this station since the room was set up.</summary>
+    /// <param name="player">The player asked about.</param>
+    /// <returns>Whether they have.</returns>
+    protected virtual bool UsedThisVisit(Player player) => _usedThisVisitBy.GetValueOrDefault(player);
+
+    /// <summary>Whether <paramref name="player"/> is still to step out of this station before it takes them again.</summary>
+    /// <param name="player">The player asked about.</param>
+    /// <returns>Whether they are.</returns>
+    protected virtual bool ToStepOut(Player player) => _toStepOutBy.GetValueOrDefault(player);
 
     /// <summary>What it does with the player it holds before it asks, while that goes on; null when nothing does.</summary>
     private IStationPrelude? _prelude;
@@ -245,10 +255,10 @@ public partial class Station : RoomObject, IShowsWork
     private string _effect = "";
 
     /// <summary>
-    /// Whether one who stands in it stood plainly in it on the update before: one that takes on the update after
+    /// Whether each player who stands in it stood plainly in it on the update before: one that takes on the update after
     /// (<see cref="TakesOnUpdateAfter"/>) takes them then.
     /// </summary>
-    private bool _stoodInLastUpdate;
+    private readonly Dictionary<Player, bool> _stoodInBy = [];
 
     /// <summary>
     /// The side of a station run against that took hold of the player as their run met it, asking nothing first;
@@ -284,15 +294,30 @@ public partial class Station : RoomObject, IShowsWork
     /// <summary>The region of the room the station covers.</summary>
     public virtual PixelRect Area => new(Position.X.Whole, Position.Y.Whole, Size.X, Size.Y);
 
+    /// <summary>The player this station has taken hold of and is working for, where it has one: kept from their taking
+    /// until it lets them go, across its question and its pause. Null while it takes no one.</summary>
+    private Player? _user;
+
+    /// <summary>The player this station is about to take hold of, where one is coming to it: kept from their coming
+    /// until its question is answered, which may be updates later and in another mode.</summary>
+    private Player? _nextUser;
+
+    /// <summary>The player held at the station as they ran against it, kept from their meeting until its turn.</summary>
+    private Player? _heldBy;
+
     /// <inheritdoc/>
     protected override void OnEnterRoom()
     {
+        (_user, _nextUser, _heldBy) = (null, null, null);
         (_busy, _asking, _finished, _prelude, _unasked, _workingEffect) = (false, false, false, null, false, null);
         _tellsInNotice = false;
-        (_noticeUp, _toStepOut) = (null, false);
+        _noticeUp = null;
+        _usedThisVisitBy.Clear();
+        _toStepOutBy.Clear();
+        _stoodInBy.Clear();
         (_doneSoundWait, _resting, _pauseWait) = (Countdown.Over, Countdown.Over, Countdown.Over);
         // A game that resumes at a station begins with the player standing in it.
-        _usedThisVisit = HowUsed == Use.StandingIn && Room.Entry is { } entry && entry.EntryPoint == (ResumesAt.Length > 0 ? ResumesAt : Name);
+        _usedThisVisitBy[Room.Player] = HowUsed == Use.StandingIn && Room.Entry is { } entry && entry.EntryPoint == (ResumesAt.Length > 0 ? ResumesAt : Name);
         if (HowUsed == Use.RunningAgainst)
         {
             Collider solid = EntityNode.ColliderOf(this, ColliderRole.Solid)
@@ -307,7 +332,19 @@ public partial class Station : RoomObject, IShowsWork
     /// <inheritdoc/>
     protected override void OnStep()
     {
-        Player player = Room.Player;
+        // The player this station works for is the one it has taken, where it has; otherwise the first living player
+        // coming to it now, in their order, as they may use it: any of them, not the room's player alone.
+        Player player = _user ?? Room.Player;
+        if (_user is null && !_busy && _prelude is null && !_asking)
+        {
+            _nextUser = null;
+            if (CandidatePlayer() is { } candidate)
+            {
+                player = candidate;
+                _nextUser = candidate;
+            }
+        }
+
         _finished = false;
 
         // Its first picture is the one its first update shows; its display moves on from the update after.
@@ -334,7 +371,11 @@ public partial class Station : RoomObject, IShowsWork
         {
             _pauseWait = _pauseWait.Stepped();
             if (_pauseWait.IsOver)
+            {
                 Room.Session.RequestPause(Engine.Core.PauseAsker.Room, whenOver: player.Release);
+                _user = null;
+            }
+
             return;
         }
 
@@ -356,18 +397,21 @@ public partial class Station : RoomObject, IShowsWork
             {
                 // Nothing is saved: the station stops as it was, and takes the player again once they have stepped out
                 // and back in.
-                (_busy, _toStepOut) = (false, true);
+                _busy = false;
+                _toStepOutBy[player] = true;
                 CutWorkShort();
                 ShowAtRest();
                 if (player.State is UsingStationState)
                     player.Release();
+                _user = null;
                 return;
             }
 
             _working = _working.Stepped();
             if (_working.IsRunning)
                 return;
-            (_busy, _finished, _usedThisVisit) = (false, true, true);
+            (_busy, _finished) = (false, true);
+            _usedThisVisitBy[player] = true;
             if (_workLength < WorkUpdates)
                 CutWorkShort();
             Finish(player);
@@ -391,9 +435,16 @@ public partial class Station : RoomObject, IShowsWork
             if (PausesAfter && !told && PauseWaitUpdates > 0)
                 _pauseWait = Countdown.Of(PauseWaitUpdates);
             else if (PausesAfter)
+            {
                 Room.Session.RequestPause(Engine.Core.PauseAsker.Room, whenOver: player.Release);
+                _user = null;
+            }
             else if (player.State is UsingStationState)
+            {
                 player.Release();
+                _user = null;
+            }
+
             return;
         }
 
@@ -408,7 +459,7 @@ public partial class Station : RoomObject, IShowsWork
 
         // One who left a save made unasked at a station run against has stepped out once no longer against it.
         if (HowUsed == Use.RunningAgainst)
-            _toStepOut &= Beside(player);
+            _toStepOutBy[player] = ToStepOut(player) && Beside(player);
 
         if (resting || !CanBeUsed(player))
             return;
@@ -418,15 +469,17 @@ public partial class Station : RoomObject, IShowsWork
             // Only one who stands plainly is taken: not settling from a landing, and aiming straight ahead as they
             // moved, as a station that is a block their movement reaches in the pose they had then. It takes them on
             // that update, or on the update after where it answers the touch of its floor on its next turn.
-            bool stoodBefore = _stoodInLastUpdate;
+            bool stoodBefore = _stoodInBy.GetValueOrDefault(player);
             bool inside = Area.Contains(player.Position.X.Whole, player.Position.Y.Whole);
             // One who jumped out of a save is out only once they stand outside it, not while the jump carries them over it.
-            _toStepOut &= inside || !player.IsOnGround;
-            _stoodInLastUpdate = !_usedThisVisit && !_toStepOut && player.State is StandingState { IsSettling: false } && player.AimAsUpdateBegan == Aim.Forward
+            bool toStepOut = ToStepOut(player) && (inside || !player.IsOnGround);
+            _toStepOutBy[player] = toStepOut;
+            bool stoodNow = !UsedThisVisit(player) && !toStepOut && player.State is StandingState { IsSettling: false } && player.AimAsUpdateBegan == Aim.Forward
                 && inside;
-            if (!(TakesOnUpdateAfter ? stoodBefore : _stoodInLastUpdate) || _usedThisVisit)
+            _stoodInBy[player] = stoodNow;
+            if (!(TakesOnUpdateAfter ? stoodBefore : stoodNow) || UsedThisVisit(player))
                 return;
-            _stoodInLastUpdate = false;
+            _stoodInBy[player] = false;
 
             effect = WorkingEffect;
         }
@@ -435,6 +488,7 @@ public partial class Station : RoomObject, IShowsWork
             // One that asks nothing first took hold of the player as their run met it (OnMeetPlayer).
             Facing? met = Asks ? SideRunAgainst(player) : _heldAt;
             _heldAt = null;
+            _heldBy = null;
             if (met is not { } side)
                 return;
             effect = side == Facing.Right && WorkingEffectOnRight.Length > 0 ? WorkingEffectOnRight : WorkingEffect;
@@ -520,7 +574,7 @@ public partial class Station : RoomObject, IShowsWork
         }
 
         if (!held)
-            Hold(Room.Player);
+            Hold(_nextUser ?? _user ?? Room.Player);
         BeginWork(effect);
     }
 
@@ -551,18 +605,20 @@ public partial class Station : RoomObject, IShowsWork
             _asking = false;
             if (!yes)
             {
+                Player who = _nextUser ?? _user ?? Room.Player;
                 // A no holds until the player steps out, or, where the game says, for the visit.
                 if (Room.Session.Definition.SaveEaseOf(Room.Session).HasFlag(SaveEase.NoHoldsForVisit))
-                    _usedThisVisit = true;
+                    _usedThisVisitBy[who] = true;
                 else
-                    _toStepOut = true;
-                if (held && Room.Player.State is UsingStationState)
-                    Room.Player.Release();
+                    _toStepOutBy[who] = true;
+                if (held && who.State is UsingStationState)
+                    who.Release();
+                (_user, _nextUser) = (null, null);
                 return;
             }
 
             if (!held)
-                Hold(Room.Player);
+                Hold(_user ?? _nextUser ?? Room.Player);
             BeginWork(effect);
         });
     }
@@ -573,12 +629,13 @@ public partial class Station : RoomObject, IShowsWork
     /// </summary>
     protected override void OnMeetPlayer()
     {
-        if (HowUsed != Use.RunningAgainst || Asks || _toStepOut || _heldAt is not null || _busy || _asking || _resting.Stepped().IsRunning)
+        if (HowUsed != Use.RunningAgainst || Asks || ToStepOut(MeetingPlayer) || _heldAt is not null || _busy || _asking || _resting.Stepped().IsRunning)
             return;
-        Player player = Room.Player;
+        Player player = MeetingPlayer;
         if (!CanBeUsed(player) || SideRunAgainst(player) is not { } side)
             return;
         Hold(player);
+        _heldBy = player;
         _heldAt = side;
     }
 
@@ -603,6 +660,25 @@ public partial class Station : RoomObject, IShowsWork
         return null;
     }
 
+    /// <summary>The first living player coming to this station now, in their order: one standing in it, or one run
+    /// against it, as it is used; null where none is, and the room's player addressed by this station's other paths.</summary>
+    /// <returns>The player coming to it, or null.</returns>
+    protected virtual Player? CandidatePlayer()
+    {
+        foreach (Player who in Room.PlayersInRoom)
+        {
+            if (who.IsDeadWaiting || UsedThisVisit(who) || ToStepOut(who))
+                continue;
+            if (HowUsed == Use.StandingIn && Area.Contains(who.Position.X.Whole, who.Position.Y.Whole)
+                && who.State is StandingState { IsSettling: false } && who.AimAsUpdateBegan == Aim.Forward)
+                return who;
+            if (HowUsed == Use.RunningAgainst && (ReferenceEquals(who, _heldBy) || SideRunAgainst(who) is not null))
+                return who;
+        }
+
+        return null;
+    }
+
     /// <summary>Whether the player stands against either side of the station, whatever they do there.</summary>
     /// <param name="player">Whose body is looked at: whether its left or right edge meets the station's, level with it.</param>
     /// <returns>True while they do.</returns>
@@ -619,6 +695,8 @@ public partial class Station : RoomObject, IShowsWork
     /// <param name="player">Who is to use it, put in the state of one using a station until they are let go.</param>
     protected virtual void Hold(Player player)
     {
+        _user = player;
+        _nextUser = null;
         bool standsIn = HowUsed == Use.StandingIn;
         // Only the whole of their place across is moved, to its middle: what they had of a pixel is kept, across and down.
         if (standsIn)
@@ -663,7 +741,9 @@ public partial class Station : RoomObject, IShowsWork
     /// <returns>True where it has something to do.</returns>
     protected virtual bool CanBeUsed(Player player) => Kind switch
     {
-        Does.Refills => Values.WorksWhenFull || Values.Refills.Any(amount => !player.Inventory.IsFull(amount)),
+        Does.Refills => Values.WorksWhenFull || Values.Refills.Any(amount => amount == Inventory.Energy
+            ? player.EnergyNow < player.EnergyCapacity
+            : !player.Inventory.IsFull(amount)),
         Does.RevealsMap => !MapIsRevealed,
         _ => true,
     };
@@ -693,7 +773,13 @@ public partial class Station : RoomObject, IShowsWork
                 break;
             case Does.Refills:
                 foreach (string amount in Values.Refills)
-                    player.Inventory.Fill(amount);
+                {
+                    if (amount == Inventory.Energy)
+                        player.FillEnergy();
+                    else
+                        player.Inventory.Fill(amount);
+                }
+
                 break;
             default:
                 throw new InvalidOperationException($"Undefined station kind {Kind}.");

@@ -61,7 +61,7 @@ public static class Pickups
         ArgumentNullException.ThrowIfNull(room);
         ArgumentNullException.ThrowIfNull(table);
         Inventory inventory = room.Player.Inventory;
-        string? drop = table.Roll(room.Session.Random, inventory, file => PickupType.Read(room.Content, file).IsUsefulTo(inventory),
+        string? drop = table.Roll(room.Session.Random, inventory, file => PickupType.Read(room.Content, file).IsUsefulToRoom(room),
             room.Session.Definition.PlayRules.DropRollOfNoneDrawnAgain);
         return drop is null ? null : room.Session.Definition.DropLeft(room.Session, PickupType.Read(room.Content, drop));
     }

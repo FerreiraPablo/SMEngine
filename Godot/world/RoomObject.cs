@@ -168,9 +168,31 @@ public abstract partial class RoomObject : Node2D, IRoomEntity, IPlaced, IReadsD
     /// turns, whether or not they are held still (<see cref="Stopped.Objects"/>): a touch is found in their movement at
     /// once, though what follows from it waits for the object's own turn.
     /// </summary>
-    internal virtual void MeetPlayer() => OnMeetPlayer();
+    internal virtual void MeetPlayer() => MeetPlayer(Room.Player);
 
-    /// <summary>What this object finds of the player on this update (<see cref="MeetPlayer"/>): nothing, unless a kind says so.</summary>
+    /// <summary>The player this object is meeting on this update: the one <see cref="MeetPlayer(Player)"/> was called
+    /// with, while it is called and until the next; the room's player where none was given. A kind that answers to
+    /// whoever touches it asks this, and keeps it where what follows is that player's.</summary>
+    protected virtual Player MeetingPlayer => _meetingPlayer ?? Room.Player;
+
+    /// <summary>The player last met, kept between their meeting and this object's turn.</summary>
+    private Player? _meetingPlayer;
+
+    /// <summary>
+    /// Finds what <paramref name="player"/> has done to the object on this update, as <see cref="MeetPlayer()"/> does,
+    /// for that player: the room calls it once for each player in it, in their order, so any of them may touch,
+    /// use and be taken by what stands here as the room's player may.
+    /// </summary>
+    /// <param name="player">The player who has met it.</param>
+    [ModName("meet_player_for")]
+    internal virtual void MeetPlayer(Player player)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        _meetingPlayer = player;
+        OnMeetPlayer();
+    }
+
+    /// <summary>What this object finds of the player on this update (<see cref="MeetPlayer(Player)"/>): nothing, unless a kind says so.</summary>
     protected virtual void OnMeetPlayer()
     {
     }

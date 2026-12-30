@@ -159,13 +159,24 @@ public partial class Pickup : Node2D, IRoomEntity, Core.ISoundSource, Engine.Loo
     internal virtual void TellMade(Room room, Engine.Looks.SeenEnemy? from) =>
         room.Signal(Engine.Looks.LookSignals.DropMade, Middle, new Engine.Looks.DropFacts((Engine.Looks.SeenPickup)Seen, from));
 
-    /// <summary>Gives the pickup to the player now, as something that reaches out for it does.</summary>
+    /// <summary>Gives the pickup to the room's player now, as something that reaches out for it does.</summary>
     public virtual void Collect()
     {
         Room room = _room ?? throw new InvalidOperationException("The pickup is not in a room.");
+        Collect(room.Player);
+    }
+
+    /// <summary>Gives the pickup to <paramref name="who"/> now: healing is theirs alone where it is energy, and the
+    /// shared arsenal's where it is anything else, as something that reaches out for it does.</summary>
+    /// <param name="who">The player who takes it.</param>
+    [ModName("collect_for")]
+    public virtual void Collect(Player who)
+    {
+        ArgumentNullException.ThrowIfNull(who);
+        Room room = _room ?? throw new InvalidOperationException("The pickup is not in a room.");
         if (room.IsLeaving(this))
             return;
-        Type.GiveTo(room.Player.Inventory);
+        Type.GiveTo(who);
         if (room.TellsLooks)
             room.Signal(Engine.Looks.LookSignals.DropTaken, Middle, LookFacts);
 
@@ -191,10 +202,13 @@ public partial class Pickup : Node2D, IRoomEntity, Core.ISoundSource, Engine.Loo
             return;
         }
 
-        if (Area.Overlaps(room.Player.BodyRect))
+        foreach (Player who in room.PlayersInRoom)
         {
-            Collect();
-            return;
+            if (!who.IsDeadWaiting && !who.IsDying && Area.Overlaps(who.BodyRect))
+            {
+                Collect(who);
+                return;
+            }
         }
 
         if (_timeline is not null)

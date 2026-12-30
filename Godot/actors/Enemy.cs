@@ -256,8 +256,33 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
     /// <summary>What shows it, if its scene gives it a visual.</summary>
     protected virtual ActorVisual? Visual { get; private set; }
 
-    /// <summary>Where the player is: what most enemies aim at and move toward.</summary>
-    protected virtual PixelPosition Target => Room.Player.Position;
+    /// <summary>The player this enemy answered to at this update's opening, kept all update: the living player nearest
+    /// it then in its room (<see cref="Room.NearestAlivePlayerTo"/>), in their order where two were as near; the room's
+    /// player where none lived. One only in a one-player game, and kept whole an update so its aim, facing and moving
+    /// in one turn are of one player even as players cross.</summary>
+    protected virtual Player TargetPlayer
+    {
+        get
+        {
+            long update = Room.Session.UpdateNumber;
+            if (_targetStamp != update)
+            {
+                _targetStamp = update;
+                _targetCached = Room.NearestAlivePlayerTo(Position) ?? Room.Player;
+            }
+
+            return _targetCached;
+        }
+    }
+
+    /// <summary>The update <see cref="TargetPlayer"/> was last settled on.</summary>
+    private long _targetStamp = long.MinValue;
+
+    /// <summary>The player <see cref="TargetPlayer"/> settled on at <see cref="_targetStamp"/>.</summary>
+    private Player _targetCached = null!;
+
+    /// <summary>Where the player it answers to is: what most enemies aim at and move toward.</summary>
+    protected virtual PixelPosition Target => TargetPlayer.Position;
 
     /// <summary>
     /// Whether its place is inside the room's turn window now: the view widened as the game's definition says, and to
@@ -269,7 +294,7 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
     /// The side of it the player is on, by whole pixels: left when the player's whole pixel across is less than its
     /// own, right otherwise, so right when the two are in the same pixel.
     /// </summary>
-    protected virtual Facing TowardPlayer => Room.Player.Position.X.Whole < Position.X.Whole ? Facing.Left : Facing.Right;
+    protected virtual Facing TowardPlayer => TargetPlayer.Position.X.Whole < Position.X.Whole ? Facing.Left : Facing.Right;
 
     /// <summary>The gameplay random generator.</summary>
     protected virtual GameRandom Random => Room.Session.Random;
@@ -1480,7 +1505,7 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
     /// <returns>True while it may not take hold of them.</returns>
     protected virtual bool PlayerIsSafeFromBeingTaken()
     {
-        Player player = Room.Player;
+        Player player = TouchingPlayer;
         bool bodyIsWeapon = player.BodyPowers.Any(power => power.IsActive);
         if (player.IsInvincible && !bodyIsWeapon)
             return true;
@@ -1669,7 +1694,8 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
     /// </summary>
     /// <param name="feetAbove">How far above its top the player's feet may be, in pixels, and still be on it.</param>
     /// <returns>True while the player stands on it.</returns>
-    protected virtual bool IsRiddenByPlayer(int feetAbove) => Solid is { } solid && Riders.IsRidden(solid, Room.Player, feetAbove);
+    protected virtual bool IsRiddenByPlayer(int feetAbove) => Solid is { } solid
+        && Room.PlayersInRoom.Any(who => !who.IsDeadWaiting && Riders.IsRidden(solid, who, feetAbove));
 
     /// <summary>
     /// Makes a move of its own and takes whoever stands on it along: it asks whether the player rides it
@@ -1683,11 +1709,18 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
     protected virtual void MoveWithRider(int feetAbove, Action move, bool riddenWhereItComes = false)
     {
         ArgumentNullException.ThrowIfNull(move);
-        bool ridden = !riddenWhereItComes && IsRiddenByPlayer(feetAbove);
+        // Whoever stands on it goes with it: each rider, in their order.
+        List<Player> RidersOn() => Solid is { } solid
+            ? [.. Room.PlayersInRoom.Where(who => !who.IsDeadWaiting && Riders.IsRidden(solid, who, feetAbove))]
+            : [];
+        List<Player> riders = riddenWhereItComes ? [] : RidersOn();
         PixelPosition before = Position;
         move();
-        if (riddenWhereItComes ? IsRiddenByPlayer(feetAbove) : ridden)
-            ShiftPlayer(PixelOffset.FromWhole(Position.X.Whole - before.X.Whole, Position.Y.Whole - before.Y.Whole));
+        if (riddenWhereItComes)
+            riders = RidersOn();
+        PixelOffset went = PixelOffset.FromWhole(Position.X.Whole - before.X.Whole, Position.Y.Whole - before.Y.Whole);
+        foreach (Player rider in riders)
+            ShiftPlayer(rider, went);
     }
 
     /// <summary>
@@ -1698,6 +1731,12 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
     /// </summary>
     /// <param name="offset">How far to move them, in pixels across and down.</param>
     protected virtual void ShiftPlayer(PixelOffset offset) => Riders.Carry(Room.Player, offset);
+
+    /// <summary>Gives <paramref name="who"/> <paramref name="offset"/> to move by, as <see cref="ShiftPlayer(PixelOffset)"/> does for the room's player.</summary>
+    /// <param name="who">The player to move.</param>
+    /// <param name="offset">How far to move them, in pixels across and down.</param>
+    [ModName("shift_player_for")]
+    protected virtual void ShiftPlayer(Player who, PixelOffset offset) => Riders.Carry(who, offset);
 
     /// <summary>Puts its node where it is, so that it is drawn there.</summary>
     public virtual void ShowPosition()
@@ -2030,21 +2069,40 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
     /// <summary>Whether the enemy's solid collider is on when it is not frozen.</summary>
     private bool _solidWhenNotFrozen;
 
+    /// <summary>The player this enemy's touch is on this update: the one whose touch was found (<see cref="TouchPlayer"/>),
+    /// struck by <see cref="StrikePlayer(int)"/>; the one it answers to where a game strikes without one.</summary>
+    private Player? _touchingPlayer;
+
+    /// <summary>The player this enemy's touch is on now, for what a touch does to who it touches: that player, drained,
+    /// seized and struck, not the room's player where another's touch it is.</summary>
+    protected virtual Player TouchingPlayer => _touchingPlayer ?? TargetPlayer;
+
     /// <summary>
-    /// Lets the enemy touch the player if a part of it overlaps the player's body. A player whose body is itself an
+    /// Lets the enemy touch a player if a part of it overlaps their body. A player whose body is itself an
     /// attack is kept safe from no enemy by an earlier hurt: as an enemy that shows a picture takes its turn to
     /// touch, whatever safety a hurt left the player ends, whether or not the two then meet. A player still safe
     /// from a hurt is not touched at all: the touch is not looked for, and nothing the enemy does on touching
-    /// them happens.
+    /// them happens. Each living player is asked in their order; the first touched is the one touched.
     /// </summary>
     protected virtual void TouchPlayer()
     {
-        if (_animation is { Shown.Picture.Length: > 0 } && !Room.Player.Decides(PlayerDecisions.SafetyOutlastsAttack) && Room.Player.BodyPowers.Any(power => power.IsActive))
-            Room.Player.BeInvincibleFor(0);
-        if (Room.Player.IsInvincible)
-            return;
-        if (PartTouchingPlayer() is { } part)
-            Touch(part);
+        // Each living player in their order: the first this enemy touches, not safe from it, is the one it touches,
+        // as the one player alone is.
+        foreach (Player player in Room.PlayersInRoom)
+        {
+            if (player.IsDeadWaiting || player.IsDying)
+                continue;
+            if (_animation is { Shown.Picture.Length: > 0 } && !player.Decides(PlayerDecisions.SafetyOutlastsAttack) && player.BodyPowers.Any(power => power.IsActive))
+                player.BeInvincibleFor(0);
+            if (player.IsInvincible)
+                continue;
+            if (PartTouchingPlayer(player) is { } part)
+            {
+                _touchingPlayer = player;
+                Touch(part);
+                return;
+            }
+        }
     }
 
     /// <summary>
@@ -2079,10 +2137,16 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
 
     /// <summary>The part of the enemy that overlaps the player's body, if one does: a hitbox, or failing any hitboxes a hurtbox.</summary>
     /// <returns>The part; none while they do not touch.</returns>
-    protected virtual Collider? PartTouchingPlayer()
+    protected virtual Collider? PartTouchingPlayer() => PartTouchingPlayer(_touchingPlayer ?? Room.Player);
+
+    /// <summary>The part of the enemy that overlaps <paramref name="who"/>'s body, if one does: a hitbox, or failing any hitboxes a hurtbox.</summary>
+    /// <param name="who">The player asked about.</param>
+    /// <returns>The part; none while they do not touch.</returns>
+    [ModName("part_touching_player_for")]
+    protected virtual Collider? PartTouchingPlayer(Player who)
     {
         // Its hitboxes touch, if it has any enabled; failing them, its hurtboxes do.
-        PixelRect player = Room.Player.BodyRect;
+        PixelRect player = who.BodyRect;
         (Collider? hit, bool hasHitbox) = Touching(ColliderRole.Hitbox, player);
         return hasHitbox ? hit : Touching(ColliderRole.Hurtbox, player).Part;
     }
@@ -2112,9 +2176,17 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
     {
         if (Solid is not { Enabled: true } solid)
             return false;
-        PixelRect body = Room.Player.BodyRect;
-        var reach = new PixelRect(body.Left - 1, body.Top - 1, body.Width + 2, body.Height + 2);
-        return reach.Overlaps(solid.RoomRect);
+        foreach (Player who in Room.PlayersInRoom)
+        {
+            if (who.IsDeadWaiting)
+                continue;
+            PixelRect body = who.BodyRect;
+            var reach = new PixelRect(body.Left - 1, body.Top - 1, body.Width + 2, body.Height + 2);
+            if (reach.Overlaps(solid.RoomRect))
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -2143,12 +2215,19 @@ public abstract partial class Enemy : Node2D, IRoomEntity, IHittable, IPlaced, I
     /// </summary>
     /// <param name="damage">The energy it takes before the player's suits lessen it, a whole number from 0 up.</param>
     /// <returns>Whether it hurt the player: false where they were safe from hits, or struck the enemy instead.</returns>
-    protected virtual bool StrikePlayer(int damage)
+    protected virtual bool StrikePlayer(int damage) => StrikePlayer(_touchingPlayer ?? TargetPlayer, damage);
+
+    /// <summary>Strikes <paramref name="who"/> with the enemy's body for <paramref name="damage"/>, as its touch does.</summary>
+    /// <param name="who">The player struck.</param>
+    /// <param name="damage">The energy it takes before their suits lessen it, a whole number from 0 up.</param>
+    /// <returns>Whether it hurt them.</returns>
+    [ModName("strike_player_for")]
+    protected virtual bool StrikePlayer(Player who, int damage)
     {
         // The player is knocked away from the enemy by where the two stand in whole pixels, to the right when level.
-        var direction = new PixelOffset(Pixels.FromWhole(Room.Player.Position.X.Whole >= Position.X.Whole ? 1 : -1), Pixels.Zero);
-        Collider hurtbox = Room.Player.Hurtbox;
-        HitResult result = Room.Player.TakeHit(
+        var direction = new PixelOffset(Pixels.FromWhole(who.Position.X.Whole >= Position.X.Whole ? 1 : -1), Pixels.Zero);
+        Collider hurtbox = who.Hurtbox;
+        HitResult result = who.TakeHit(
             new Hit(damage, HitSide.Enemies, HitKind.Contact) { Direction = direction, Source = this }, hurtbox);
         if (result is not (HitResult.Hurt or HitResult.Destroyed))
             return false;

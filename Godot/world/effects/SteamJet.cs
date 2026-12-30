@@ -179,7 +179,7 @@ public partial class SteamJet : Node2D, ISteppedLook, IDrawnLook
             return;
         if (_draws && vent.Jetting && vent.Way is { } way)
             Throw(vent.Position, way, _chance ??= new LookChance(room.Scene, vent.Name));
-        PixelRect shown = room.Session.Shown.RectOf(room.Session.Camera);
+        PixelRect shown = room.VisibleDisplay;
         for (int at = _puffs.Count - 1; at >= 0; at--)
         {
             Puff puff = _puffs[at];

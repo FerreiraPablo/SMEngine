@@ -90,7 +90,7 @@ public abstract class PlayAssists(IReadOnlyList<string> ammunition) : ISessionSe
         if (!KeepsEnergy(session))
             return;
         Player player = session.Player;
-        if (!player.IsDying && player.Inventory.Amount(Inventory.Energy) == 0)
-            player.Inventory.Restore(Inventory.Energy, 1);
+        if (!player.IsDying && player.EnergyNow == 0)
+            player.SetEnergyNow(1);
     }
 }

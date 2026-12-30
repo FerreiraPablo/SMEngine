@@ -55,4 +55,51 @@ public interface IInputSource
     void Feel(Rumble rumble)
     {
     }
+
+    /// <summary>The devices this source may give inputs from, one player to each in co-operative play: -1 for the keys,
+    /// mouse and touch, which every source has, and a controller's number for each controller read, where the source
+    /// reads devices at all. A recording and a check read none beyond the keys, and are one player's.</summary>
+    IReadOnlyList<int> CoopDevices => [-1];
+
+    /// <summary>The inputs of <paramref name="schemes"/> down on <paramref name="device"/> alone right now, as
+    /// <see cref="TakeInputsDown"/> is for every device together: asked once per device per update in co-operative
+    /// play, and plainly what <see cref="TakeInputsDown"/> gives for the keys, and nothing for another device, where
+    /// the source does not read devices apart.</summary>
+    /// <param name="device">Godot's number for the controller, or -1 for the keys.</param>
+    /// <param name="schemes">The schemes the session is played with.</param>
+    IReadOnlySet<string> TakeInputsDownOf(int device, ControlSchemes schemes) =>
+        device < 0 ? TakeInputsDown(schemes) : new HashSet<string>();
+
+    /// <summary>The inputs of <paramref name="schemes"/> on <paramref name="device"/> alone, of those last given as down
+    /// there, that were down the time before too but were let go and went down again between, as
+    /// <see cref="TakeInputsPressedAgain"/> is for every device together.</summary>
+    /// <param name="device">Godot's number for the controller, or -1 for the keys.</param>
+    /// <param name="schemes">The schemes the session is played with.</param>
+    IReadOnlySet<string> TakeInputsPressedAgainOf(int device, ControlSchemes schemes) =>
+        device < 0 ? TakeInputsPressedAgain(schemes) : new HashSet<string>();
+
+    /// <summary>How far each input of <paramref name="schemes"/> on <paramref name="device"/> alone is pushed by its sticks.</summary>
+    /// <param name="device">Godot's number for the controller, or -1 for the keys.</param>
+    /// <param name="schemes">The schemes the session is played with.</param>
+    IReadOnlyDictionary<string, Push> TakePushesOf(int device, ControlSchemes schemes) =>
+        device < 0 ? TakePushes(schemes) : InputSample.NoPushes;
+
+    /// <summary>The devices' buttons that went down on <paramref name="device"/> since the last call for it, in the order
+    /// they went down; plainly <see cref="TakeButtonsPressed"/> for the keys, and none where the source does not read
+    /// devices apart.</summary>
+    /// <param name="device">Godot's number for the controller, or -1 for the keys.</param>
+    IReadOnlyList<string> TakeButtonsPressedOf(int device) => device < 0 ? TakeButtonsPressed() : [];
+
+    /// <summary>Has <paramref name="device"/> feel <paramref name="rumble"/> in co-operative play, as <see cref="Feel"/>
+    /// does for the one device.</summary>
+    /// <param name="device">Godot's number for the controller, or -1 for the keys.</param>
+    /// <param name="rumble">How hard it is and how many updates it lasts.</param>
+    void FeelOn(int device, Rumble rumble) => Feel(rumble);
+
+    /// <summary>Lets go of every press taken for no device in particular since the last call, where a source keeps
+    /// devices' presses together as well as apart: asked as co-operative sampling begins, so no press from before
+    /// it is played twice, once together and once by its device.</summary>
+    void DrainUnionPressed()
+    {
+    }
 }

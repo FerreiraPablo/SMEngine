@@ -63,6 +63,62 @@ public abstract partial class GameDefinition : Resource
     /// <summary>The control scheme play goes by now, as the player chose it: asked each update.</summary>
     public virtual Engine.Input.ControlScheme SchemeOfPlay(GameSession session) => PlainScheme;
 
+    /// <summary>How many players one device-set may play at once, side by side on one machine: 1, plainly, where a game
+    /// is one player's. A game that allows more sets this higher and gives each of its players a scheme and situation
+    /// of their own (<see cref="SchemeOfPlayFor"/>, <see cref="SituationOfPlayer"/>); the first player is played exactly
+    /// as a one-player game is, and the rest join and leave again without disturbing it.</summary>
+    public virtual int MaxPlayers => 1;
+
+    /// <summary>Whether co-operative play is live in <paramref name="session"/> just now: plainly, where the game allows
+    /// more than one player. A game held to one player's own play in some of its modes says no there, and play goes
+    /// by the one player in them, the others standing where they are.</summary>
+    /// <param name="session">The session.</param>
+    public virtual bool CoopLive(GameSession session) => MaxPlayers > 1;
+
+    /// <summary>The control scheme <paramref name="player"/> of <paramref name="session"/> is played with in co-operative
+    /// play: that player's own scheme, with their own settling state. Plainly the scheme of play, as a one-player game's is.</summary>
+    /// <param name="session">The session.</param>
+    /// <param name="player">One of its players, by <see cref="GameSession.Players"/>.</param>
+    public virtual Engine.Input.ControlScheme SchemeOfPlayFor(GameSession session, Engine.Actors.Player player) => SchemeOfPlay(session);
+
+    /// <summary>What the control schemes are given of <paramref name="player"/> as they stand now, in co-operative play.</summary>
+    /// <param name="session">The session.</param>
+    /// <param name="player">One of its players.</param>
+    public virtual Engine.Input.SchemeSituation SituationOfPlayer(GameSession session, Engine.Actors.Player player) => SituationOf(session);
+
+    /// <summary>Whether a player may join this play now, in <paramref name="room"/>: plainly yes. A game whose play at
+    /// some moments is one player's alone, as a scripted sequence is, says no there, and joins are held until it lifts.</summary>
+    /// <param name="session">The session.</param>
+    /// <param name="room">The room being played.</param>
+    public virtual bool CoopJoinAllowed(GameSession session, Engine.World.Room room) => true;
+
+    /// <summary>Told that <paramref name="player"/> has died while others in <paramref name="room"/> live on, so play goes
+    /// on without them until they join again. Plainly nothing: the room takes them out of play itself.</summary>
+    /// <param name="session">The session.</param>
+    /// <param name="room">The room they died in.</param>
+    /// <param name="player">The player who died.</param>
+    public virtual void OnLocalPlayerDeath(GameSession session, Engine.World.Room room, Engine.Actors.Player player)
+    {
+    }
+
+    /// <summary>How co-operative play handles players who leave the main camera's view: teleporting them back after a
+    /// brief grace period (default), zooming out to fit everyone, or splitting the screen when they separate.</summary>
+    /// <param name="session">The session being played.</param>
+    public virtual CoopCameraMode CoopCameraModeOf(GameSession session) => CoopCameraMode.FitAll;
+
+    /// <summary>Whether <paramref name="input"/> asks to teleport a joined player to a visible ally right now.</summary>
+    /// <param name="input">That player's settled input for this update.</param>
+    public virtual bool CoopTeleportAsked(Engine.Input.GameInput input) => false;
+
+    /// <summary>Told that <paramref name="player"/> is about to teleport to a visible ally in <paramref name="room"/>,
+    /// so the game can release grapple lines, scopes or other room-bound tools cleanly.</summary>
+    /// <param name="session">The session being played.</param>
+    /// <param name="room">The room they are teleporting within.</param>
+    /// <param name="player">The player being teleported.</param>
+    public virtual void OnCoopPlayerTeleport(GameSession session, Engine.World.Room room, Engine.Actors.Player player)
+    {
+    }
+
     /// <summary>The menus' own control scheme, which is read beside the one of play.</summary>
     public virtual Engine.Input.ControlScheme MenuScheme => PlainScheme;
 
@@ -334,6 +390,16 @@ public abstract partial class GameDefinition : Resource
     /// itself asks of the player.
     /// </summary>
     public virtual bool PauseMayBeAsked(GameSession session, World.Room room) => true;
+
+    /// <summary>Handles an optional quick-action hotkey (e.g. F5 quick save, F8 warp to entry, F9 quick load).</summary>
+    /// <param name="session">The active session.</param>
+    /// <param name="key">The key pressed.</param>
+    /// <returns>True if the hotkey was handled.</returns>
+    public virtual bool OnQuickHotkey(GameSession session, Godot.Key key) => false;
+
+    /// <summary>Accessibility: multiplier for crumble/falling block delay when stood on; 0 means never fall, 1 means normal cartridge timing.</summary>
+    /// <param name="session">The active session.</param>
+    public virtual int CrumbleDelayMultiplier(GameSession session) => 1;
 
     /// <summary>
     /// Makes the mode a new game begins in, for <paramref name="session"/>: play in the first room, or whatever the game

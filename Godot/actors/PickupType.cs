@@ -1,4 +1,5 @@
 using Engine.Content;
+using Engine.World;
 
 namespace Engine.Actors;
 
@@ -48,6 +49,38 @@ public sealed class PickupType
     /// <param name="inventory">The amounts the player holds and how much of each they can.</param>
     public bool IsUsefulTo(Inventory inventory) =>
         !inventory.IsFull(AddsTo) || (ThenTo.Length > 0 && !inventory.IsFull(ThenTo));
+
+    /// <summary>Whether any living player of <paramref name="room"/> has a use for it: room for some of what it gives,
+    /// in their own energy where they keep one apart from the shared arsenal besides.</summary>
+    /// <param name="room">The room the drop would lie in.</param>
+    public bool IsUsefulToRoom(Room room)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        if (AddsTo == Inventory.Energy)
+        {
+            bool anyShort = room.PlayersInRoom.Any(who => !who.IsDeadWaiting && who.EnergyNow < who.EnergyCapacity);
+            return anyShort || (ThenTo.Length > 0 && !room.Player.Inventory.IsFull(ThenTo));
+        }
+
+        return IsUsefulTo(room.Player.Inventory);
+    }
+
+    /// <summary>Gives the pickup to <paramref name="who"/>: what it adds to their own energy where the drop is energy,
+    /// and to their shared arsenal otherwise, the rest going where the drop says where the first cannot hold it.</summary>
+    /// <param name="who">The player who takes it.</param>
+    public void GiveTo(Player who)
+    {
+        ArgumentNullException.ThrowIfNull(who);
+        if (AddsTo == Inventory.Energy)
+        {
+            int added = who.AddEnergy(Quantity);
+            if (ThenTo.Length > 0 && added < Quantity)
+                who.Inventory.Add(ThenTo, Quantity - added);
+            return;
+        }
+
+        GiveTo(who.Inventory);
+    }
 
     /// <summary>Gives the pickup to a player carrying <paramref name="inventory"/>.</summary>
     /// <param name="inventory">What the pickup is added to; what its first amount has no room for goes to the second.</param>

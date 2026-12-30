@@ -11,11 +11,11 @@ namespace Engine.Actors;
 /// </content>
 public abstract partial class Enemy
 {
-    /// <summary>How far right of it the player is, in whole pixels; less than nothing for left.</summary>
-    protected virtual int PlayerAcross => Room.Player.Position.X.Whole - Position.X.Whole;
+    /// <summary>How far right of it the player it answers to is, in whole pixels; less than nothing for left.</summary>
+    protected virtual int PlayerAcross => TargetPlayer.Position.X.Whole - Position.X.Whole;
 
-    /// <summary>How far below it the player is, in whole pixels; less than nothing for above.</summary>
-    protected virtual int PlayerDown => Room.Player.Position.Y.Whole - Position.Y.Whole;
+    /// <summary>How far below it the player it answers to is, in whole pixels; less than nothing for above.</summary>
+    protected virtual int PlayerDown => TargetPlayer.Position.Y.Whole - Position.Y.Whole;
 
     /// <summary>Whether the player is less than <paramref name="reach"/> pixels from it across, to either side.</summary>
     /// <param name="reach">How near, in pixels; one exactly so far off is not within.</param>
@@ -64,7 +64,7 @@ public abstract partial class Enemy
     /// Whether the player faces it: faces left while it lies to the player's left, right otherwise, so a player in its
     /// own pixel column faces it when facing right.
     /// </summary>
-    protected virtual bool PlayerFacesIt => Position.X.Whole < Room.Player.Position.X.Whole ? Room.Player.Facing == Facing.Left : Room.Player.Facing == Facing.Right;
+    protected virtual bool PlayerFacesIt => Position.X.Whole < TargetPlayer.Position.X.Whole ? TargetPlayer.Facing == Facing.Left : TargetPlayer.Facing == Facing.Right;
 
     /// <summary>
     /// Whether a shot of the player's is within a box about it: less than <paramref name="reach"/> pixels from it both
@@ -90,5 +90,5 @@ public abstract partial class Enemy
     /// do not block it.
     /// </summary>
     /// <returns>True while nothing solid of the room lies between them.</returns>
-    protected virtual bool HasClearLineToPlayer() => Room.HasClearLine(Position, Room.Player.Position);
+    protected virtual bool HasClearLineToPlayer() => Room.HasClearLine(Position, TargetPlayer.Position);
 }

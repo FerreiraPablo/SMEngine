@@ -216,6 +216,10 @@ public partial class GameLoop
     /// <param name="sampled">What the player's devices gave for it.</param>
     partial void Sampled(long update, InputSample sampled) => _recording?.Played(update, sampled);
 
+    /// <summary>Whether a recording is being made, which holds co-operative play off: a recording is one player's.</summary>
+    /// <param name="recording">Set where one is being made.</param>
+    partial void Recording(ref bool recording) => recording = _recording is not null;
+
     /// <summary>Tells the recording being made, if there is one, of the player's last arrival in a room, once each update is played.</summary>
     partial void Played() => _recording?.Arrived(Session.UpdateNumber, Session.LastArrival);
 

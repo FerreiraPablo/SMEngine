@@ -1,3 +1,4 @@
+using Engine.Actors;
 using Engine.Mods;
 using Engine.Shared;
 using Godot;
@@ -99,16 +100,21 @@ public partial class HiddenArea : RoomObject
         QueueRedraw();
     }
 
-    /// <summary>Whether the player's middle is within one of the places that reveal it.</summary>
+    /// <summary>Whether any living player's middle is within one of the places that reveal it.</summary>
     /// <returns>True while it is.</returns>
     protected virtual bool PlayerIsInAReveal()
     {
-        PixelPosition player = Room.Player.Position;
-        var at = new Vector2I(player.X.Whole, player.Y.Whole);
-        foreach (Rect2I reveal in Reveals)
+        foreach (Player who in Room.PlayersInRoom)
         {
-            if (reveal.HasPoint(at))
-                return true;
+            if (who.IsDeadWaiting)
+                continue;
+            PixelPosition player = who.Position;
+            var at = new Vector2I(player.X.Whole, player.Y.Whole);
+            foreach (Rect2I reveal in Reveals)
+            {
+                if (reveal.HasPoint(at))
+                    return true;
+            }
         }
 
         return false;
