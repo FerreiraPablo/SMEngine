@@ -175,7 +175,7 @@ public partial class RealFog : OverlayEffect, Engine.Looks.ISeenInItsPlace, Engi
     {
         if (_room is not { } room || !IsActive)
             return;
-        PixelRect shown = room.Session.Shown.RectOf(room.Session.Camera);
+        PixelRect shown = room.VisibleDisplay;
         Rect2 area = new(shown.Left, shown.Top, shown.Width, shown.Height);
         // A low haze lies within the room, not over the dark about it.
         if (Low)

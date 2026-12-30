@@ -706,7 +706,7 @@ public sealed partial class LookHost : Node2D
     /// <param name="room">The room in play, the player in it.</param>
     private static Given GivenOf(Room room)
     {
-        Engine.Shared.PixelRect shown = room.Session.Shown.RectOf(room.Session.Camera);
+        Engine.Shared.PixelRect shown = room.VisibleDisplay;
         var view = new Rect2(shown.Left, shown.Top, shown.Width, shown.Height);
         var whole = new Rect2(0, 0, room.Terrain.WidthInPixels, room.Terrain.HeightInPixels);
         Engine.Shared.PixelRect body = room.Player.BodyRect;

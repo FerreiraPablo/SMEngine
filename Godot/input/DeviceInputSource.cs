@@ -43,6 +43,11 @@ public partial class DeviceInputSource : Node
     /// <summary>For each controller, what was down on it as it was last read: as a press is taken, and as a button is held.</summary>
     private readonly Dictionary<int, HashSet<string>> _shown = [], _held = [];
 
+    /// <summary>For each device (a controller by Godot's number, or -1 for the keys), what went down on it since it was last
+    /// taken alone (<see cref="TakeButtonsDownOf"/>), and the buttons given as down as it was last taken alone: the
+    /// per-device keeping of what <see cref="TakeButtonsDown"/> keeps for every device together.</summary>
+    private readonly Dictionary<int, HashSet<string>> _wentDownByDevice = [], _downAsTakenByDevice = [], _pressedAgainByDevice = [], _heldOnByDevice = [];
+
     /// <summary>The controllers as the game reads them; none until <see cref="Watch"/>.</summary>
     private ControllerInput? _controllerInput;
 
@@ -126,6 +131,15 @@ public partial class DeviceInputSource : Node
     {
         RawButtons.Forget((int)controller);
         _controllers = [.. Controllers.Read()];
+        // A controller gone leaves its per-device keeping behind: one coming again under its number starts afresh,
+        // with nothing held.
+        foreach (int gone in _wentDownByDevice.Keys.Where(device => device >= 0 && !_controllers.Contains(device)).ToList())
+        {
+            _wentDownByDevice.Remove(gone);
+            _downAsTakenByDevice.Remove(gone);
+            _pressedAgainByDevice.Remove(gone);
+            _heldOnByDevice.Remove(gone);
+        }
         if (_controllerPlayed is int played && !_controllers.Contains(played))
             Play(null);
         if (Controllers.LastPressed is int pressed && !_controllers.Contains(pressed))
@@ -208,6 +222,13 @@ public partial class DeviceInputSource : Node
         _buttonsSinceTaken.Add(key);
         _pressedSinceTaken.Add(key);
         _wentDown.Add(key);
+        if (!_wentDownByDevice.TryGetValue(-1, out HashSet<string>? keyWentDown))
+        {
+            keyWentDown = [];
+            _wentDownByDevice[-1] = keyWentDown;
+        }
+
+        keyWentDown.Add(key);
         _keys.Add(((InputEventKey)@event).Keycode);
     }
 
@@ -241,6 +262,13 @@ public partial class DeviceInputSource : Node
         string[] wentDown = [.. held.Except(_held.GetValueOrDefault(controller) ?? [])];
         _pressedSinceTaken.UnionWith(wentDown);
         _wentDown.UnionWith(wentDown);
+        if (!_wentDownByDevice.TryGetValue(controller, out HashSet<string>? padWentDown))
+        {
+            padWentDown = [];
+            _wentDownByDevice[controller] = padWentDown;
+        }
+
+        padWentDown.UnionWith(wentDown);
         _held[controller] = held;
         _pressedSinceTaken.UnionWith(Reading().SticksOf(controller));
     }
@@ -254,19 +282,26 @@ public partial class DeviceInputSource : Node
     /// ("external") or the device's built-in controls, which shake the device. A controller of its own with no motor
     /// shakes nothing.
     /// </remarks>
-    public void Feel(Rumble rumble)
+    public void Feel(Rumble rumble) => FeelOn(_controllerPlayed ?? -1, rumble);
+
+    /// <summary>Has <paramref name="device"/> feel <paramref name="rumble"/>: a controller by Godot's number for it, or
+    /// -1 for the keys, mouse and touch, which feel it on the controller played on as <see cref="Feel"/> does.</summary>
+    /// <param name="device">Godot's number for the controller to feel it, or -1.</param>
+    /// <param name="rumble">How hard it is and how many updates it lasts.</param>
+    public void FeelOn(int device, Rumble rumble)
     {
         ArgumentNullException.ThrowIfNull(rumble);
         double seconds = rumble.Updates / (double)Godot.Engine.PhysicsTicksPerSecond;
         bool heavy = rumble.Strength == RumbleStrength.Heavy;
-        if (OS.HasFeature("mobile") && !(_controllerPlayed is int played && Godot.Input.GetJoyInfo(played)["external"].AsBool()))
+        int? controller = device >= 0 ? device : _controllerPlayed;
+        if (OS.HasFeature("mobile") && !(controller is int played && Godot.Input.GetJoyInfo(played)["external"].AsBool()))
         {
             Godot.Input.VibrateHandheld((int)Math.Round(seconds * 1000), heavy ? HeavyOnHandheld : LightOnHandheld);
             return;
         }
 
-        if (_controllerPlayed is int controller)
-            Godot.Input.StartJoyVibration(controller, heavy ? 0 : 1, heavy ? 1 : 0, (float)seconds);
+        if (controller is int pad)
+            Godot.Input.StartJoyVibration(pad, heavy ? 0 : 1, heavy ? 1 : 0, (float)seconds);
     }
 
     /// <summary>
@@ -345,6 +380,70 @@ public partial class DeviceInputSource : Node
 
         return pushed;
     }
+
+    /// <summary>The controllers read, by Godot's numbers for them, in their order: the devices beyond the keys
+    /// (<see cref="TakeButtonsDownOf"/> with -1) that co-operative play may give each a player of its own.</summary>
+    public IReadOnlyList<int> ControllersRead => [.. _controllers.OrderBy(controller => controller)];
+
+    /// <summary>The buttons down both times <paramref name="device"/> was last taken alone (<see cref="TakeButtonsDownOf"/>)
+    /// that went down again between, as <see cref="PressedAgain"/> is for every device together.</summary>
+    /// <param name="device">Godot's number for the controller, or -1 for the keys.</param>
+    public IReadOnlySet<string> PressedAgainFor(int device) => _pressedAgainByDevice.GetValueOrDefault(device) ?? [];
+
+    /// <summary>The buttons down both times <paramref name="device"/> was last taken alone that did not go down again
+    /// between, as <see cref="HeldOn"/> is for every device together.</summary>
+    /// <param name="device">Godot's number for the controller, or -1 for the keys.</param>
+    public IReadOnlySet<string> HeldOnFor(int device) => _heldOnByDevice.GetValueOrDefault(device) ?? [];
+
+    /// <summary>The buttons down on <paramref name="device"/> alone right now, each as a binding writes it, together with
+    /// every one that went down on it since it was last taken alone even if it has come up again: as
+    /// <see cref="TakeButtonsDown"/> is for every device together, device by device. -1 is the keys, mouse and touch.</summary>
+    /// <param name="device">Godot's number for the controller, or -1 for the keys.</param>
+    public IReadOnlySet<string> TakeButtonsDownOf(int device)
+    {
+        if (FileChooser.GodotsIsUp)
+            return TakenFor(device, []);
+
+        var down = new HashSet<string>();
+        HashSet<string> wentDown = _wentDownByDevice.GetValueOrDefault(device) ?? [];
+        if (device < 0)
+        {
+            _keys.RemoveWhere(key => !Godot.Input.IsKeyPressed(key));
+            down.UnionWith(_keys.Where(key => !_takenByWindow.Contains(key)).Select(Core.Options.KeyBinding));
+            down.UnionWith(wentDown);
+            // The keys' presses are taken here alone, and are not kept for every device together besides.
+            _pressedSinceTaken.RemoveWhere(button => button.StartsWith("key:", StringComparison.Ordinal));
+        }
+        else if (_controllers.Contains(device))
+        {
+            down.UnionWith(Reading().HeldOn(device));
+            down.UnionWith(Reading().SticksOf(device));
+            down.UnionWith(wentDown);
+        }
+
+        return TakenFor(device, down);
+    }
+
+    /// <summary>Notes <paramref name="down"/> as <paramref name="device"/>'s buttons taken alone, and which of them were
+    /// pressed again and which held on since the time before, as <see cref="Taken"/> notes them together.</summary>
+    /// <param name="device">Godot's number for the controller, or -1 for the keys.</param>
+    /// <param name="down">The device's buttons down, with those that went down and have come up again.</param>
+    /// <returns>The same buttons.</returns>
+    private HashSet<string> TakenFor(int device, HashSet<string> down)
+    {
+        HashSet<string> both = [.. down.Intersect(_downAsTakenByDevice.GetValueOrDefault(device) ?? [])];
+        HashSet<string> wentDown = _wentDownByDevice.GetValueOrDefault(device) ?? [];
+        _pressedAgainByDevice[device] = both.Intersect(wentDown).ToHashSet();
+        _heldOnByDevice[device] = both.Except(wentDown).ToHashSet();
+        wentDown.Clear();
+        _downAsTakenByDevice[device] = down;
+        return down;
+    }
+
+    /// <summary>How far <paramref name="device"/>'s sticks are pushed now; none for the keys, or a controller not read.</summary>
+    /// <param name="device">Godot's number for the controller, or -1 for the keys.</param>
+    public Sticks TakeSticksOf(int device) =>
+        device >= 0 && _controllers.Contains(device) && !FileChooser.GodotsIsUp ? Reading().PushOf(device) : Sticks.None;
 
     /// <summary>The pointer as it stands now, with what was asked of it since the last call.</summary>
     public Pointer TakePointer()

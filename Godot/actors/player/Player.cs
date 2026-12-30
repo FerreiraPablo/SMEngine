@@ -473,7 +473,103 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     public virtual int HalfHeight => HalfHeightOf(Form);
 
     /// <summary>What the player carries.</summary>
-    public virtual Inventory Inventory { get; } = new();
+    private Inventory _inventory = new();
+
+    /// <summary>What the player carries. In co-operative play every player carries the same one (<see cref="ShareInventoryWith"/>):
+    /// equipment, capacities and ammunition are one arsenal, while energy is each player's own (<see cref="EnergyNow"/>).</summary>
+    public virtual Inventory Inventory => _inventory;
+
+    /// <summary>Shares another player's inventory, so that what either collects, spends or expands is both of theirs. Energy is
+    /// not shared with it: a player who shares gives their energy its own count first (<see cref="TrackOwnEnergy"/>).</summary>
+    /// <param name="shared">The inventory to carry henceforth.</param>
+    internal virtual void ShareInventoryWith(Inventory shared)
+    {
+        ArgumentNullException.ThrowIfNull(shared);
+        _inventory = shared;
+    }
+
+    /// <summary>This player's own energy count, where they keep one apart from their inventory's; null while they do not.</summary>
+    private int? _ownEnergy;
+
+    /// <summary>Whether this player keeps their energy apart from the inventory every player shares.</summary>
+    public virtual bool HasOwnEnergy => _ownEnergy.HasValue;
+
+    /// <summary>How much energy this player has now: their own count where they keep one, else the inventory's.</summary>
+    public virtual int EnergyNow => _ownEnergy is { } own
+        ? Math.Min(own, Inventory.Capacity(Inventory.Energy))
+        : Inventory.Amount(Inventory.Energy);
+
+    /// <summary>The most energy this player can hold, which co-operative players hold in common with their arsenal.</summary>
+    public virtual int EnergyCapacity => Inventory.Capacity(Inventory.Energy);
+
+    /// <summary>Gives this player an energy count of their own, holding what they have now. Where they can hold
+    /// nothing yet, as before their first room has given them a capacity, it is deferred: kept untracked until a
+    /// capacity gives them an amount to hold.</summary>
+    public virtual void TrackOwnEnergy()
+    {
+        if (EnergyCapacity > 0)
+            _ownEnergy ??= Inventory.Amount(Inventory.Energy);
+    }
+
+    /// <summary>Gives this player an energy count of their own, holding <paramref name="energy"/>; deferred as
+    /// <see cref="TrackOwnEnergy"/> where they can hold nothing yet.</summary>
+    /// <param name="energy">How much energy, held no more than they can hold and no less than nothing.</param>
+    public virtual void SetOwnEnergy(int energy)
+    {
+        if (EnergyCapacity > 0)
+            _ownEnergy = Math.Clamp(energy, 0, EnergyCapacity);
+    }
+
+    /// <summary>Puts this player's energy at <paramref name="energy"/>, in their own count where they keep one.</summary>
+    /// <param name="energy">How much energy.</param>
+    public virtual void SetEnergyNow(int energy)
+    {
+        if (_ownEnergy.HasValue)
+            SetOwnEnergy(energy);
+        else
+            Inventory.Restore(Inventory.Energy, Math.Clamp(energy, 0, Math.Max(0, EnergyCapacity)));
+    }
+
+    /// <summary>Adds energy to this player, up to what they can hold.</summary>
+    /// <param name="quantity">How much is offered, 0 or more.</param>
+    /// <returns>How much was added.</returns>
+    public virtual int AddEnergy(int quantity)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(quantity);
+        if (_ownEnergy is not { } own)
+            return Inventory.Add(Inventory.Energy, quantity);
+        int added = Math.Min(quantity, Math.Max(0, EnergyCapacity - own));
+        _ownEnergy = own + added;
+        return added;
+    }
+
+    /// <summary>Fills this player's energy to what they can hold.</summary>
+    public virtual void FillEnergy()
+    {
+        if (_ownEnergy.HasValue)
+            _ownEnergy = EnergyCapacity;
+        else
+            Inventory.Fill(Inventory.Energy);
+    }
+
+    /// <summary>Takes <paramref name="quantity"/> of this player's energy, stopping at nothing left.</summary>
+    /// <param name="quantity">How much is taken, 0 or more.</param>
+    internal virtual void LoseEnergy(int quantity)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(quantity);
+        if (_ownEnergy is { } own)
+            _ownEnergy = Math.Max(0, own - quantity);
+        else
+            Inventory.Lose(Inventory.Energy, quantity);
+    }
+
+    /// <summary>Whether this player, in co-operative play, has died while others live and is waiting to join play again. They are
+    /// already out of it: unseen, untargeted and unplayed until they come back (<see cref="Room.RespawnPlayer"/>).</summary>
+    public virtual bool IsDeadWaiting { get; internal set; }
+
+    /// <summary>How many updates this player has been dead waiting to join again, or, while their death pose plays, dying with
+    /// others living. Counted by their room each update it plays.</summary>
+    public virtual int DeadWaitingFor { get; internal set; }
 
     /// <summary>The player's weapons.</summary>
     public virtual Weapons Weapons => _weapons ??= new Weapons(MakeShotPools());
@@ -2257,7 +2353,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
             return HitResult.Ignored;
         // A hit that takes the last of the player's energy is a hit like any other: what follows from having none is
         // settled once, as the update ends (SettleEmptyEnergy).
-        Inventory.Lose(Inventory.Energy, DamageFrom(hit));
+        LoseEnergy(DamageFrom(hit));
         _invincible = Countdown.Of(Values.InvincibleUpdates);
         HurtAt = Room.Session.Clock.Updates;
         OnHurt(hit, SideOf(hit));
@@ -2324,7 +2420,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     {
         if (IsDying)
             return;
-        Inventory.Lose(Inventory.Energy, DamageFrom(hit));
+        LoseEnergy(DamageFrom(hit));
     }
 
     /// <summary>
@@ -2339,7 +2435,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     /// <returns>What was settled.</returns>
     internal virtual EmptyEnergy SettleEmptyEnergy(bool mayDie, bool mayBeSaved = true)
     {
-        if (IsDying || Inventory.Amount(Inventory.Energy) > 0)
+        if (IsDying || EnergyNow > 0)
             return EmptyEnergy.NotGone;
         if (mayBeSaved && SurvivesEmptyEnergy())
             return EmptyEnergy.Saved;
@@ -2394,7 +2490,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     public virtual int ArmourDivisor => Values.Armours?.FirstOrDefault(armour => Inventory.Can(armour.Ability))?.DividesBy ?? 1;
 
     /// <summary>Whether the player is low on energy: at or below what their values say (<see cref="PlayerValues.LowEnergy"/>).</summary>
-    public virtual bool IsLowOnEnergy => Inventory.Amount(Inventory.Energy) <= Values.LowEnergy;
+    public virtual bool IsLowOnEnergy => EnergyNow <= Values.LowEnergy;
 
     /// <summary>Whether the player was low on energy, and not dying, as it was last looked at (<see cref="NoteLowEnergy"/>).</summary>
     private bool _warnedOfLowEnergy;
@@ -2431,7 +2527,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
     {
         if (Values.ReserveAmount is not { Length: > 0 } reserve || Inventory.Amount(reserve) <= 0)
             return false;
-        Inventory.Lose(reserve, Inventory.Add(Inventory.Energy, Inventory.Amount(reserve)));
+        Inventory.Lose(reserve, AddEnergy(Inventory.Amount(reserve)));
         return true;
     }
 
@@ -3930,7 +4026,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IHasModCo
         _heldOngoing = 0;
         int points = OngoingPointsTaken(hundredths);
         if (points > 0)
-            Inventory.Lose(Inventory.Energy, points);
+            LoseEnergy(points);
     }
 
     /// <summary>

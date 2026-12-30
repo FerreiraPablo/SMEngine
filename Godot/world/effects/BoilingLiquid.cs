@@ -344,7 +344,7 @@ public partial class BoilingLiquid : Node2D, IPlaced, Engine.Looks.IOnlyLook, En
         }
 
         // Its lamps stand over each stretch of its surface open to the air, a lamp's reach past what the display shows.
-        PixelRect shown = room.Session.Shown.RectOf(room.Session.Camera);
+        PixelRect shown = room.VisibleDisplay;
         bool lit = !liquid.LiesBelowRoom && liquid.Surface.Whole > room.Terrain.TileSize && room.Terrain.HasShadows;
         // They are made through the room's looks the first frame they would shine, and kept settled as the looks are shown
         // from then: a look may take their place, handed the liquid, and the game's are then not made while it is shown.

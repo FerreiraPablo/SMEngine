@@ -37,4 +37,41 @@ public sealed class MappedDevices(DeviceInputSource devices) : IInputSource
 
     /// <inheritdoc/>
     public void Feel(Rumble rumble) => devices.Feel(rumble);
+
+    /// <inheritdoc/>
+    public IReadOnlyList<int> CoopDevices => [-1, .. devices.ControllersRead];
+
+    /// <inheritdoc/>
+    public IReadOnlySet<string> TakeInputsDownOf(int device, ControlSchemes schemes)
+    {
+        ArgumentNullException.ThrowIfNull(schemes);
+        return schemes.InputsGivenBy(devices.TakeButtonsDownOf(device));
+    }
+
+    /// <inheritdoc/>
+    public IReadOnlySet<string> TakeInputsPressedAgainOf(int device, ControlSchemes schemes)
+    {
+        ArgumentNullException.ThrowIfNull(schemes);
+        return schemes.InputsGivenBy(devices.PressedAgainFor(device)).Except(schemes.InputsGivenBy(devices.HeldOnFor(device))).ToHashSet();
+    }
+
+    /// <inheritdoc/>
+    public IReadOnlyList<string> TakeButtonsPressedOf(int device) => device < 0 ? devices.TakeButtonsPressed() : [];
+
+    /// <inheritdoc/>
+    public IReadOnlyDictionary<string, Push> TakePushesOf(int device, ControlSchemes schemes)
+    {
+        ArgumentNullException.ThrowIfNull(schemes);
+        return schemes.PushesGivenBy(devices.TakeSticksOf(device));
+    }
+
+    /// <inheritdoc/>
+    public void FeelOn(int device, Rumble rumble) => devices.FeelOn(device, rumble);
+
+    /// <inheritdoc/>
+    public void DrainUnionPressed()
+    {
+        devices.TakeButtonsDown();
+        devices.TakeButtonsPressed();
+    }
 }

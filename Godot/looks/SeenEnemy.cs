@@ -54,7 +54,7 @@ public sealed partial class SeenEnemy(Enemy enemy) : IViewOf
             Collider[] parts = [.. EntityNode.CollidersOf(enemy).Where(part => part.Enabled && part.Role is ColliderRole.Hurtbox or ColliderRole.Hitbox)];
             if (parts.Length == 0)
                 return null;
-            PixelRect shown = enemy.Room.Session.Shown.RectOf(enemy.Room.Session.Camera);
+            PixelRect shown = enemy.Room.VisibleDisplay;
             return enemy.IsHitBy(HitSide.Player) && parts.Any(part => part.Role == ColliderRole.Hurtbox && part.RoomRect.Overlaps(shown));
         }
     }

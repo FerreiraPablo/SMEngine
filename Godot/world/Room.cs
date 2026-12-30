@@ -141,6 +141,115 @@ public partial class Room : Node2D
     /// <summary>The player it was made ready or set up for; null before.</summary>
     private Player? _player;
 
+    /// <summary>The players in the room, in the session's order among them: the one it was set up for first, and co-operative
+    /// players joined in it and brought into it after (<see cref="AddPlayer"/>). One only in a one-player game, and one
+    /// of them dead waiting to join again is still here, unseen, until their room is left.</summary>
+    private readonly List<Player> _playersInRoom = [];
+
+    /// <summary>The players of the room whose entering was told of, whose leaving is told of too (<see cref="Teardown"/>).</summary>
+    private readonly HashSet<Player> _enteredPlayers = [];
+
+    /// <summary>How long a player's death pose shows, in updates, before they are out of play waiting to join again, where
+    /// others in the room live on: long enough to see them fall, no longer.</summary>
+    private const int LocalDeathPoseUpdates = 90;
+
+    /// <summary>How long the way back is kept shut after players come into the room together, in updates: no one is taken
+    /// back through the way they arrived by in it, so a party arriving together is not thrown straight back by one of
+    /// them stepping into it as they arrive.</summary>
+    private const int ArrivalGuardUpdates = 120;
+
+    /// <summary>The updates left of the way back being kept shut; counted down each update the room plays.</summary>
+    private int _arrivalGuard;
+
+    /// <summary>For a player who died while others live: the updates left of their death pose showing.</summary>
+    private readonly Dictionary<Player, int> _dyingLocal = [];
+
+    /// <summary>The players who began to die on the update last played while others in the room live on.</summary>
+    public IReadOnlyList<Player> DiedLocally { get; private set; } = [];
+
+    /// <summary>Whether the last player living in the room began to die on the update last played: the party was wiped
+    /// on that update, and the game's death is played over the play from the next.</summary>
+    public bool PartyDiedThisUpdate { get; private set; }
+
+    /// <summary>How long a player who died while others live waits, in updates (ten seconds), before pressing Start on
+    /// their gamepad brings them back into play (<see cref="RespawnPlayer"/>).</summary>
+    public const int RespawnWaitUpdates = 600;
+
+    /// <summary>How many updates a joined player may stay outside the visible viewport before automatically teleporting
+    /// back to Player 1 or a visible ally (~0.33 s).</summary>
+    public const int OffScreenTeleportGraceUpdates = 20;
+
+    /// <summary>How many consecutive updates each joined player has been outside the visible viewport.</summary>
+    private readonly Dictionary<Player, int> _offScreenUpdates = [];
+
+    /// <summary>Current room zoom factor in FitAll co-op camera mode (1.0 normally, down to 0.5 when zoomed out).</summary>
+    private float _coopZoom = 1f;
+
+    /// <summary>Visible room rectangle under the current FitAll zoom; null when not zoomed out.</summary>
+    private PixelRect? _coopVisibleRect;
+
+    /// <summary>This update's per-player inputs for co-op hotkey checks during Finish.</summary>
+    private IReadOnlyList<GameInput>? _stepPlayerInputs;
+
+    /// <summary>The players in the room, in the session's order among them: the one the room was set up for, and any
+    /// co-operative players brought into it. One only in a one-player game.</summary>
+    public IReadOnlyList<Player> PlayersInRoom => _playersInRoom;
+
+    /// <summary>The first player of the room who lives and is not dying: the one the view follows and whose state holds
+    /// things still, where there is one; else the player the room was set up for, as in a one-player game.</summary>
+    public Player ViewPlayer =>
+        _playersInRoom.FirstOrDefault(player => !player.IsDeadWaiting && !player.IsDying) ?? Player;
+
+    /// <summary>Whether every player in the room is dying or dead waiting to join again: the party is wiped, and the
+    /// game's death is played over the play, as a one-player game's is.</summary>
+    public bool PartyWiped => _playersInRoom.Count > 0
+        && _playersInRoom.All(player => player.IsDying || player.IsDeadWaiting);
+
+    /// <summary>Whether any player in the room lives and is not dying.</summary>
+    public bool AnyPlayerLiving => _playersInRoom.Any(player => !player.IsDeadWaiting && !player.IsDying);
+
+    /// <summary>The living player of the room nearest <paramref name="place"/>, in their order where two are as near;
+    /// null where none in the room lives. What an enemy aims at and answers to: the nearest player to it.</summary>
+    /// <param name="place">Where nearness is measured from, in whole pixels.</param>
+    /// <returns>The nearest living player, or null.</returns>
+    public Player? NearestAlivePlayerTo(PixelPosition place) => _playersInRoom
+        .Where(player => !player.IsDeadWaiting && !player.IsDying)
+        .OrderBy(player => Math.Abs(player.Position.X.Whole - place.X.Whole) + Math.Abs(player.Position.Y.Whole - place.Y.Whole))
+        .FirstOrDefault();
+
+    /// <summary>Whether the whole pixel at (<paramref name="x"/>, <paramref name="y"/>) lies within a living player's
+    /// screen in the room, widened by <paramref name="margin"/>: where players are together, each of their screens
+    /// is a view of the room beside the camera's.</summary>
+    /// <param name="x">The pixel's place across, in whole pixels.</param>
+    /// <param name="y">The pixel's place down, in whole pixels.</param>
+    /// <param name="margin">How many pixels further a screen reaches.</param>
+    private bool NearAnyLivingPlayer(int x, int y, int margin) => _playersInRoom.Count > 1 && _playersInRoom.Any(player =>
+        !player.IsDeadWaiting && !player.IsDying
+        && Math.Abs(x - player.Position.X.Whole) <= Session.Camera.Width / 2 + margin
+        && Math.Abs(y - player.Position.Y.Whole) <= Session.Camera.Height / 2 + margin);
+
+    /// <summary>Whether the room's play is co-operative: more than one player is in it, or was joined to it and died.</summary>
+    private bool CoopInRoom => _playersInRoom.Count > 1 || _dyingLocal.Count > 0;
+
+    /// <summary>The input of <paramref name="player"/> for this update: their own where the room is played with several
+    /// (<paramref name="playerInputs"/> by their place in the session), else the one input given.</summary>
+    /// <param name="player">The player whose input is asked.</param>
+    /// <param name="input">The update's one input, as in a one-player game.</param>
+    /// <param name="playerInputs">Every player's input by their place, where play is co-operative; null otherwise.</param>
+    private GameInput InputOf(Player player, GameInput input, IReadOnlyList<GameInput>? playerInputs)
+    {
+        if (playerInputs is not null)
+        {
+            int slot = Session.PlayerSlot(player);
+            if (slot >= 0 && slot < playerInputs.Count)
+                return playerInputs[slot];
+        }
+
+        // With no inputs of their own given, a player but the first stands where they are: the one input is the
+        // first player's, as it always was, and no one else mirrors it.
+        return ReferenceEquals(player, Player) ? input : GameInput.None;
+    }
+
     /// <summary>Whether the player has entered the room, not only been put in it: entering can fail, a mod's values for them unreadable (#5181).</summary>
     private bool _playerEntered;
 
@@ -273,7 +382,10 @@ public partial class Room : Node2D
     /// The exit the player arrived at, until they have been in control and clear of it once. It takes no one until
     /// then, so that a player something brings in through it, as an elevator does, is not taken straight back.
     /// </summary>
-    private RoomExit? _arrivedAt;
+    /// <summary>The exit each player arrived by, until they have been in control and clear of it once, and the arrival
+    /// guard for them together has run out: it takes no one back until then, so no one brought in through it is taken
+    /// straight back, and a party arriving together is not thrown back by one of them stepping into it as they arrive.</summary>
+    private readonly Dictionary<Player, RoomExit?> _arrivedAtByPlayer = [];
 
     /// <summary>The names of the placed things that are dead or opened since the room was set up (<see cref="MarkGone"/>).</summary>
     private readonly HashSet<string> _gone = new(StringComparer.Ordinal);
@@ -329,6 +441,9 @@ public partial class Room : Node2D
 
     /// <summary>The exit the player has entered, once they have; the mode in control begins the transition.</summary>
     public RoomExit? ExitEntered { get; private set; }
+
+    /// <summary>The player who entered <see cref="ExitEntered"/>, or null where none has.</summary>
+    public Player? ExitEnteredBy { get; private set; }
 
     /// <summary>
     /// Takes the player to have entered <paramref name="exit"/>, for whoever moves a player whose state keeps them
@@ -544,6 +659,16 @@ public partial class Room : Node2D
         _momentRules = [.. Rules, .. session.Rules];
         _gone.Clear();
         _hurt.Clear();
+        _playersInRoom.Clear();
+        _enteredPlayers.Clear();
+        _dyingLocal.Clear();
+        _arrivedAtByPlayer.Clear();
+        _offScreenUpdates.Clear();
+        _coopZoom = 1f;
+        _coopVisibleRect = null;
+        Scale = Vector2.One;
+        DiedLocally = [];
+        _arrivalGuard = ArrivalGuardUpdates;
         ItemWasTaken = false;
 
         // A room is as dark as the world until something of it darkens it further.
@@ -554,6 +679,7 @@ public partial class Room : Node2D
         Entry = entry;
         ShownTurn = null;
         ExitEntered = null;
+        ExitEnteredBy = null;
 
         _terrain = GetChildren().OfType<Terrain>().SingleOrDefault()
             ?? throw new InvalidOperationException($"The room \"{Name}\" must have exactly one Terrain.");
@@ -635,6 +761,8 @@ public partial class Room : Node2D
 
         Join(player);
         _playerEntered = true;
+        _playersInRoom.Add(player);
+        _enteredPlayers.Add(player);
 
         // Said on the console, so that whoever plays can name the room when they report something, and kept by the
         // session for a recording of it to write.
@@ -1067,7 +1195,8 @@ public partial class Room : Node2D
     /// <param name="stopped">The groups of things that do not run.</param>
     /// <param name="play">Whoever plays the room and settles what of the update is play's; null for a room stepped by itself.</param>
     /// <param name="opensStill">Whether the room's part of the opening waits though the room is not stopped: its liquid does not move.</param>
-    public void Step(GameInput input, Stopped stopped = Stopped.Nothing, IRoomPlay? play = null, bool opensStill = false)
+    public void Step(GameInput input, Stopped stopped = Stopped.Nothing, IRoomPlay? play = null, bool opensStill = false,
+        IReadOnlyList<GameInput>? playerInputs = null)
     {
         if (_suspended is not null)
             throw new InvalidOperationException($"The room \"{Name}\" was given a new update while one was still suspended for a message.");
@@ -1083,9 +1212,32 @@ public partial class Room : Node2D
         }
         _play = play;
         _heldStill = stopped;
+        _stepPlayerInputs = playerInputs;
         _playedOn = Session.UpdateNumber;
         EnergySettled = EmptyEnergy.NotGone;
-        _playerAtUpdateStart = Player.Position;
+        DiedLocally = [];
+        PartyDiedThisUpdate = false;
+        if (_arrivalGuard > 0)
+            _arrivalGuard--;
+        // A death pose plays out in updates; a player dead waiting counts theirs up, in whatever room holds them.
+        foreach (Player player in _playersInRoom.ToList())
+        {
+            if (player.IsDeadWaiting)
+                player.DeadWaitingFor++;
+            else if (_dyingLocal.TryGetValue(player, out int left))
+            {
+                player.DeadWaitingFor++;
+                if (left <= 1)
+                {
+                    _dyingLocal.Remove(player);
+                    TakeOutOfPlay(player);
+                }
+                else
+                    _dyingLocal[player] = left - 1;
+            }
+        }
+
+        _playerAtUpdateStart = ViewPlayer.Position;
         // A projectile's part in the opening is played whatever is held still: what it does there is no shot's flight,
         // and goes on through held time as a blast already loosed goes on growing.
         OpenUpdate(movesLiquid: !opensStill && !stopped.HasFlag(Stopped.Surroundings), opensProjectiles: true);
@@ -1106,25 +1258,51 @@ public partial class Room : Node2D
 
         if (!stopped.HasFlag(Stopped.Player))
         {
-            Stopped heldByPlayer = Player.Stops;
-            Player.BeginUpdate(Session.Schemes.CommandsOf(input));
+            // Every player in the room plays the first part of their update here, in their order, each with their own
+            // input: the first as in a one-player game, the rest with theirs alone. One dead waiting to join again
+            // plays nothing; one whose death pose is playing plays it on with none, and what their dying would hold
+            // still holds nothing, where others live on.
+            Player viewPlayer = ViewPlayer;
+            foreach (Player player in _playersInRoom)
+            {
+                if (player.IsDeadWaiting)
+                    continue;
+                bool dyingLocal = _dyingLocal.ContainsKey(player);
+                Stopped heldByPlayer = dyingLocal ? Stopped.Nothing : player.Stops;
+                player.BeginUpdate(dyingLocal
+                    ? GameInput.None
+                    : Session.Schemes.CommandsOfFor(InputOf(player, input, playerInputs), player));
 
-            // A state that holds things still from the moment it is asked for holds them through the rest of this
-            // update: what was played before the player was asked has been played. And what the player let go of as
-            // they were asked is let go for the rest of it, unless the room's sequences hold it: what has played
-            // already stays as it played.
-            stopped |= Player.StopsAsAsked;
-            stopped &= ~(heldByPlayer & ~Player.Stops & ~StoppedBySequences);
+                // A state that holds things still from the moment it is asked for holds them through the rest of this
+                // update: what was played before the player was asked has been played. And what the player let go of as
+                // they were asked is let go for the rest of it, unless the room's sequences hold it: what has played
+                // already stays as it played. Only the view player's stops hold the room: what stops play in a
+                // one-player game stops it for one player, and one player's refill or death must not hold everyone else.
+                if (!dyingLocal && ReferenceEquals(player, viewPlayer))
+                {
+                    stopped |= player.StopsAsAsked;
+                    stopped &= ~(heldByPlayer & ~player.Stops & ~StoppedBySequences);
+                }
+            }
+
             _heldStill = stopped;
         }
         else
         {
-            // Held, the player plays nothing; what moves them on this update is counted afresh all the same.
-            Player.BeginUnplayedUpdate();
+            // Held, the players play nothing; what moves them on this update is counted afresh all the same.
+            foreach (Player player in _playersInRoom)
+            {
+                if (!player.IsDeadWaiting)
+                    player.BeginUnplayedUpdate();
+            }
         }
 
-        // Played or held still, the player has now read what they read of the update before: this one's input is seen.
-        Player.SeeInput(input);
+        // Played or held still, each player has now read what they read of the update before: this one's input is seen.
+        foreach (Player player in _playersInRoom)
+        {
+            if (!player.IsDeadWaiting)
+                player.SeeInput(InputOf(player, input, playerInputs));
+        }
 
         // The player's shots move, and hit, before the enemies act; a shot fired this update among them.
         if (!stopped.HasFlag(Stopped.PlayerShots))
@@ -1172,12 +1350,17 @@ public partial class Room : Node2D
 
         if (!stopped.HasFlag(Stopped.Player))
         {
-            Player.FinishUpdate();
-            if (Player.State.TriggerReach(Player) is { } reach)
+            var raised = new Dictionary<PixelRect, bool>();
+            foreach (Player player in _playersInRoom)
             {
-                var raised = new Dictionary<PixelRect, bool>();
-                foreach (Trigger trigger in _triggers.ToList())
-                    trigger.Step(this, reach, raised);
+                if (player.IsDeadWaiting)
+                    continue;
+                player.FinishUpdate();
+                if (player.State.TriggerReach(player) is { } reach)
+                {
+                    foreach (Trigger trigger in _triggers.ToList())
+                        trigger.Step(this, reach, raised, player);
+                }
             }
 
             MeetExits();
@@ -1197,7 +1380,13 @@ public partial class Room : Node2D
         foreach (RoomObject roomObject in _objects.ToList())
         {
             if (!roomObject.ActsWithEnemies && !_leaving.Contains(roomObject))
-                roomObject.MeetPlayer();
+            {
+                foreach (Player player in _playersInRoom)
+                {
+                    if (!player.IsDeadWaiting)
+                        roomObject.MeetPlayer(player);
+                }
+            }
         }
 
         if (!stopped.HasFlag(Stopped.Objects))
@@ -1242,12 +1431,31 @@ public partial class Room : Node2D
     /// </summary>
     public void MeetExits()
     {
-        PixelRect body = Player.BodyRect;
-        if (_arrivedAt is not null && Player.State.InControl && !_arrivedAt.Area.Overlaps(body))
-            _arrivedAt = null;
-        if (Player.State.MeetsExits)
-            ExitEntered ??= _exits.FirstOrDefault(exit => exit != _arrivedAt && Player.Reaches(exit.Area));
+        foreach (Player player in _playersInRoom)
+        {
+            if (player.IsDeadWaiting)
+                continue;
+            // Their own way back stays shut while their arrival guard runs, where players came in together, so
+            // none of them is taken straight back through it as they arrive beside it; alone, it clears as it did.
+            RoomExit? arrivedAt = _arrivedAtByPlayer.GetValueOrDefault(player);
+            if (arrivedAt is not null && player.State.InControl && !arrivedAt.Area.Overlaps(player.BodyRect)
+                && (_arrivalGuard <= 0 || _playersInRoom.Count <= 1))
+            {
+                arrivedAt = null;
+                _arrivedAtByPlayer[player] = null;
+            }
+
+            if (player.State.MeetsExits && ExitEntered is null
+                && _exits.FirstOrDefault(exit => exit != arrivedAt && player.Reaches(exit.Area)) is { } entered)
+            {
+                ExitEntered = entered;
+                ExitEnteredBy = player;
+            }
+        }
     }
+
+    /// <summary>Whether any of the room's scripted sequences is playing: play in it is one player's alone while they do.</summary>
+    public bool PlayingSequence => _sequences.Any(sequence => sequence.IsRunning);
 
     /// <summary>What the room's playing sequences hold still between them.</summary>
     public Stopped StoppedBySequences =>
@@ -1327,20 +1535,27 @@ public partial class Room : Node2D
         // the room's objects have played. The player says first whether any is tried at all.
         // While the enemies themselves are held still, what they launched strikes no one, though it may go on moving;
         // held still itself, it still strikes where it stands.
-        if (!stopped.HasFlag(Stopped.Enemies) && Player.BeginEnemyShots())
+        if (!stopped.HasFlag(Stopped.Enemies))
         {
-            foreach (Projectile projectile in EnemyShotsInTurn())
+            // Each player says whether the enemies' shots are tried at all, as they each stand: any player they may
+            // be tried against lets them be tried, where they stand against every player's hurtbox alike.
+            List<Player> shotAt = [.. _playersInRoom.Where(player => !player.IsDeadWaiting && player.BeginEnemyShots())];
+            if (shotAt.Count > 0)
             {
-                if (!_leaving.Contains(projectile))
-                    projectile.MeetTargetsWhereItStands();
-            }
+                foreach (Projectile projectile in EnemyShotsInTurn())
+                {
+                    if (!_leaving.Contains(projectile))
+                        projectile.MeetTargetsWhereItStands();
+                }
 
-            Player.EndEnemyShots();
+                foreach (Player player in shotAt)
+                    player.EndEnemyShots();
+            }
         }
 
         // Then the player's shots against the enemies' shots, each of the enemies' in turn against each of the
         // player's, whether or not any was tried against the player.
-        if ((stopped & (Stopped.PlayerShots | Stopped.Enemies)) == 0 && !Player.IsDying)
+        if ((stopped & (Stopped.PlayerShots | Stopped.Enemies)) == 0 && AnyPlayerLiving)
         {
             List<Projectile> shots = PlayerShotsInPlaceOrder();
             foreach (Projectile enemyShot in EnemyShotsInTurn())
@@ -1351,7 +1566,7 @@ public partial class Room : Node2D
         }
 
         // Then whatever a projectile has left for the end of the update, and then whatever an enemy has.
-        if (!stopped.HasFlag(Stopped.PlayerShots) && !Player.IsDying)
+        if (!stopped.HasFlag(Stopped.PlayerShots) && AnyPlayerLiving)
         {
             foreach (Projectile projectile in _projectiles.ToList())
             {
@@ -1382,6 +1597,7 @@ public partial class Room : Node2D
         }
 
         Follow(frozen: stopped.HasFlag(Stopped.Surroundings));
+        StepCoopTether(stopped);
 
         // Play's own part of the update that comes here: whatever lasts beyond the room plays its update.
         _play?.AfterView(this);
@@ -1398,10 +1614,61 @@ public partial class Room : Node2D
         // them into an exit or play says the update leads elsewhere, or are saved. Being saved forgets an exit
         // entered on this update; and the room does not shake on the update either begins.
         (bool mayDie, bool mayBeSaved) = _play?.EmptyEnergyTerms(this) ?? (true, true);
-        EnergySettled = Player.SettleEmptyEnergy(mayDie && ExitEntered is null, mayBeSaved);
-        bool energyGone = EnergySettled is EmptyEnergy.Saved or EmptyEnergy.Dying;
-        if (EnergySettled == EmptyEnergy.Saved)
-            ExitEntered = null;
+        // Every player is settled, in their order. The room's own answer stays the first player's, as in a one-player
+        // game; a player who dies while others live is told of at once and out of play in their updates, never held
+        // over the whole room as a death is. Where none live, the party wipe is the first player's death's, by
+        // whatever player it came last from.
+        var settledDying = new List<Player>();
+        foreach (Player player in _playersInRoom)
+        {
+            if (player.IsDeadWaiting)
+                continue;
+            EmptyEnergy settled = player.SettleEmptyEnergy(mayDie && ExitEntered is null, mayBeSaved);
+            if (ReferenceEquals(player, Player))
+            {
+                EnergySettled = settled;
+                if (settled == EmptyEnergy.Saved)
+                {
+                    ExitEntered = null;
+                    ExitEnteredBy = null;
+                }
+            }
+
+            if (settled == EmptyEnergy.Dying)
+                settledDying.Add(player);
+        }
+
+        if (settledDying.Count > 0 && AnyPlayerLiving)
+        {
+            DiedLocally = settledDying;
+            if (settledDying.Contains(Player))
+            {
+                EnergySettled = EmptyEnergy.NotGone;
+                Session.Camera.TakePlayerAsNew();
+            }
+            foreach (Player player in settledDying)
+            {
+                _dyingLocal[player] = LocalDeathPoseUpdates;
+                player.DeadWaitingFor = 0;
+                Session.Definition.OnLocalPlayerDeath(Session, this, player);
+            }
+        }
+        else if (settledDying.Count > 0)
+        {
+            PartyDiedThisUpdate = true;
+        }
+
+        if (PartyDiedThisUpdate && Player.IsDeadWaiting)
+        {
+            // The party is wiped, by a player who is not the first: the first is brought back into view where they
+            // fell, for the death that is played over the play to be theirs.
+            Player.Visible = true;
+            foreach (Collider collider in EntityNode.CollidersOf(Player))
+                collider.Enabled = true;
+            Player.IsDeadWaiting = false;
+        }
+
+        bool energyGone = EnergySettled is EmptyEnergy.Saved or EmptyEnergy.Dying || DiedLocally.Count > 0;
         // Held still, the room is shown still: a shake neither counts on nor throws anything on such an update.
         _shownStill = stopped.HasFlag(Stopped.Surroundings);
         bool shakesEnemies = false, throwsRock = false;
@@ -1492,7 +1759,7 @@ public partial class Room : Node2D
     /// <param name="objects">Whether the room's objects play.</param>
     public void StepForTransition(bool terrain = false, bool enemies = false, bool enemyProjectiles = false, bool objects = false)
     {
-        Stopped held = Player.Stops;
+        Stopped held = ViewPlayer.Stops;
         bool animates = terrain && !held.HasFlag(Stopped.Animations), changes = terrain && !held.HasFlag(Stopped.Objects);
         if (animates)
         {
@@ -1557,7 +1824,7 @@ public partial class Room : Node2D
     /// </summary>
     private void AnimateEnemiesOutOfTurn()
     {
-        PixelRect shown = Session.Shown.RectOf(Session.Camera);
+        PixelRect shown = VisibleDisplay;
         int margin = Session.Camera.Screen / 4;
         foreach (Enemy enemy in _enemies)
         {
@@ -1971,9 +2238,20 @@ public partial class Room : Node2D
         }
     }
 
-    /// <summary>The player's shots, in the order they are tried (<see cref="ShotPools.InOrderTried"/>).</summary>
-    private List<Projectile> PlayerShotsInPlaceOrder() =>
-        [.. Player.Weapons.Pools.InOrderTried(_projectiles.Where(projectile => projectile.Side == HitSide.Player))];
+    /// <summary>The players' shots, in the order they are tried: each player's in the order of their own shot places
+    /// (<see cref="ShotPools.InOrderTried"/>), their players in the session's order among them before the next, and
+    /// shots no player launched last, in the order they joined.</summary>
+    private List<Projectile> PlayerShotsInPlaceOrder()
+    {
+        IEnumerable<Projectile> shots = _projectiles.Where(projectile => projectile.Side == HitSide.Player);
+        if (_playersInRoom.Count <= 1)
+            return [.. Player.Weapons.Pools.InOrderTried(shots)];
+        var ordered = new List<Projectile>();
+        foreach (Player player in _playersInRoom)
+            ordered.AddRange(player.Weapons.Pools.InOrderTried(shots.Where(shot => ReferenceEquals(shot.Launcher, player))));
+        ordered.AddRange(shots.Where(shot => shot.Launcher is not global::Engine.Actors.Player));
+        return ordered;
+    }
 
     /// <summary>
     /// Plays a change to the terrain that takes some updates. The room steps it once an update until it is over,
@@ -2041,18 +2319,23 @@ public partial class Room : Node2D
     private void MeetPlayerWithOwnShots()
     {
         long now = Session.Clock.Updates;
-        List<Projectile>? turned = null;
-        foreach (Projectile projectile in _projectiles)
+        foreach (Player player in _playersInRoom)
         {
-            if (projectile.Side == HitSide.Player && ReferenceEquals(projectile.Launcher, Player) && !_leaving.Contains(projectile)
-                && projectile.MeetsLauncherAt(now))
+            if (player.IsDeadWaiting)
+                continue;
+            List<Projectile>? turned = null;
+            foreach (Projectile projectile in _projectiles)
             {
-                (turned ??= []).Add(projectile);
+                if (projectile.Side == HitSide.Player && ReferenceEquals(projectile.Launcher, player) && !_leaving.Contains(projectile)
+                    && projectile.MeetsLauncherAt(now))
+                {
+                    (turned ??= []).Add(projectile);
+                }
             }
-        }
 
-        if (turned is not null)
-            Player.MeetOwnShots(turned);
+            if (turned is not null)
+                player.MeetOwnShots(turned);
+        }
     }
 
     /// <summary>
@@ -2189,20 +2472,35 @@ public partial class Room : Node2D
     public void Teardown()
     {
         _launched.RoomLeft();
-        if (_player is not null && _player.GetParent() == this)
+        // Every player in the room is taken out of it, to go on to the next: joined players as the one it was set up for.
+        List<Player> leaving = [.. _playersInRoom];
+        if (_player is not null && !leaving.Contains(_player))
+            leaving.Add(_player);
+        foreach (Player player in leaving)
         {
-            // A player whose entering failed, a mod's values for them unreadable, never entered, and has nothing to
-            // leave (#5181).
-            if (_playerEntered)
+            if (player.GetParent() == this)
             {
-                _player.OnLeavingRoom(this);
-                foreach (Collider collider in EntityNode.CollidersOf(_player))
-                    Collision.Unregister(collider);
-            }
+                // A player whose entering failed, a mod's values for them unreadable, never entered, and has nothing to
+                // leave (#5181).
+                if (_enteredPlayers.Contains(player))
+                {
+                    player.OnLeavingRoom(this);
+                    foreach (Collider collider in EntityNode.CollidersOf(player))
+                        Collision.Unregister(collider);
+                }
 
-            RemoveChild(_player);
+                RemoveChild(player);
+            }
         }
 
+        _playersInRoom.Clear();
+        _enteredPlayers.Clear();
+        _dyingLocal.Clear();
+        _arrivedAtByPlayer.Clear();
+        _offScreenUpdates.Clear();
+        _coopZoom = 1f;
+        _coopVisibleRect = null;
+        Scale = Vector2.One;
         _playerEntered = false;
 
         foreach ((Node2D node, _, _) in _arriving)
@@ -2282,7 +2580,9 @@ public partial class Room : Node2D
     public bool IsInView(int x, int y, int margin = 0)
     {
         PixelRect view = Session.ThingsView;
-        return x >= view.Left - margin && x <= view.Right + margin && y >= view.Top - margin && y <= view.Bottom + margin;
+        return (x >= view.Left - margin && x <= view.Right + margin && y >= view.Top - margin && y <= view.Bottom + margin)
+            || (_coopVisibleRect is { } visible && x >= visible.Left - margin && x <= visible.Right + margin && y >= visible.Top - margin && y <= visible.Bottom + margin)
+            || NearAnyLivingPlayer(x, y, margin);
     }
 
     /// <summary>Whether <paramref name="place"/> lies in view, the view widened by <paramref name="margin"/> pixels on every side.</summary>
@@ -2295,7 +2595,55 @@ public partial class Room : Node2D
     public bool IsInView(PixelRect rect, int margin = 0)
     {
         PixelRect view = Session.ThingsView;
-        return rect.Right >= view.Left - margin && rect.Left <= view.Right + margin && rect.Bottom >= view.Top - margin && rect.Top <= view.Bottom + margin;
+        return (rect.Right >= view.Left - margin && rect.Left <= view.Right + margin && rect.Bottom >= view.Top - margin && rect.Top <= view.Bottom + margin)
+            || (_coopVisibleRect is { } visible && rect.Right >= visible.Left - margin && rect.Left <= visible.Right + margin && rect.Bottom >= visible.Top - margin && rect.Top <= visible.Bottom + margin)
+            || NearAnyLivingPlayer(Math.Clamp(rect.Left, view.Left, view.Right), Math.Clamp(rect.Top, view.Top, view.Bottom), margin)
+            || (_playersInRoom.Count > 1 && _playersInRoom.Any(player => !player.IsDeadWaiting && !player.IsDying
+                && rect.Right >= player.Position.X.Whole - Session.Camera.Width / 2 - margin
+                && rect.Left <= player.Position.X.Whole + Session.Camera.Width / 2 + margin
+                && rect.Bottom >= player.Position.Y.Whole - Session.Camera.Height / 2 - margin
+                && rect.Top <= player.Position.Y.Whole + Session.Camera.Height / 2 + margin));
+    }
+
+    /// <summary>
+    /// Whether a projectile at <paramref name="at"/> stays within the allowed view margins. In single-player this checks
+    /// <see cref="GameSession.PlayView"/> alone; in co-op it also keeps projectiles alive inside the zoomed FitAll view
+    /// or within a standard screen around any living player so remote players can shoot normally.
+    /// </summary>
+    internal bool IsProjectileInView(PixelPosition at, int margin, int below)
+    {
+        int x = at.X.Whole, y = at.Y.Whole;
+        if (Within(Session.PlayView, x, y, margin, below))
+            return true;
+        if (!Session.Coop || _playersInRoom.Count <= 1)
+            return false;
+        if (_coopVisibleRect is { } visible && Within(visible, x, y, margin, below))
+            return true;
+        int halfW = Session.Camera.Width / 2, halfH = Session.Camera.Height / 2;
+        return _playersInRoom.Any(player => !player.IsDeadWaiting && !player.IsDying
+            && Within(new PixelRect(player.Position.X.Whole - halfW, player.Position.Y.Whole - halfH, Session.Camera.Width, Session.Camera.Height), x, y, margin, below));
+
+        static bool Within(PixelRect view, int px, int py, int m, int b) =>
+            new PixelRect(view.Left - m, view.Top - m, view.Width + m * 2, view.Height + m + b).Contains(px, py);
+    }
+
+    /// <summary>
+    /// Whether a projectile at <paramref name="at"/> has fallen past the bottom view margin. In co-op it must be below
+    /// the zoomed FitAll view and every living player's view as well as <see cref="GameSession.PlayView"/>.
+    /// </summary>
+    internal bool IsProjectileBelowView(PixelPosition at, int below)
+    {
+        int y = at.Y.Whole;
+        PixelRect view = Session.PlayView;
+        if (y < view.Top + view.Height + below)
+            return false;
+        if (!Session.Coop || _playersInRoom.Count <= 1)
+            return true;
+        if (_coopVisibleRect is { } visible && y < visible.Top + visible.Height + below)
+            return false;
+        int halfH = Session.Camera.Height / 2;
+        return !_playersInRoom.Any(player => !player.IsDeadWaiting && !player.IsDying
+            && y < player.Position.Y.Whole + halfH + below);
     }
 
     /// <summary>
@@ -2325,8 +2673,13 @@ public partial class Room : Node2D
         GameDefinition game = Session.Definition;
         int across = halfWidth + game.EnemyTurnMarginAcross;
         int x = place.X.Whole, y = place.Y.Whole;
-        return x >= view.Left - across && x <= view.Left + view.Width + across &&
+        bool inView = x >= view.Left - across && x <= view.Left + view.Width + across &&
             y >= view.Top - game.EnemyTurnMarginAbove && y <= view.Top + view.Height + game.EnemyTurnMarginBelow;
+        // Where players are in the room together, a place any living player is near is within reach too: what a
+        // player ahead of the view fights is awake for them, not asleep until the view arrives.
+        return inView || (_playersInRoom.Count > 1 && _playersInRoom.Any(player => !player.IsDeadWaiting && !player.IsDying
+            && Math.Abs(x - player.Position.X.Whole) < Session.Camera.Width / 2 + across
+            && Math.Abs(y - player.Position.Y.Whole) < Session.Camera.Height / 2 + game.EnemyTurnMarginBelow));
     }
 
     /// <summary>
@@ -2377,22 +2730,18 @@ public partial class Room : Node2D
             Collision.Register(collider);
     }
 
-    /// <summary>Puts the player where their way in says.</summary>
+    /// <summary>Where a player arriving by <paramref name="entry"/> is put, and the exit they arrived by, if it names one.</summary>
     /// <param name="entry">Their way in: a place of its own, or the name of an exit or another thing of the room to arrive at.</param>
+    /// <returns>The place arrived at, and the exit arrived by; null for no such exit.</returns>
     /// <exception cref="InvalidOperationException">The room has nothing of that name, or what it has stands nowhere.</exception>
-    private void PlacePlayer(RoomEntry entry)
+    private (PixelPosition Place, RoomExit? ArrivedAt) ArrivalOf(RoomEntry entry)
     {
         if ((entry.At ?? entry.AtFoundBy?.Invoke(this)) is { } at)
-        {
             // Put at a place of their own, the player has still come in by the exit the entry names, if it names one.
-            _arrivedAt = entry.EntryPoint.Length > 0 ? GetNodeOrNull(entry.EntryPoint) as RoomExit : null;
-            Player.Arrive(at, entry.Velocity, entry.Facing);
-            return;
-        }
+            return (at, entry.EntryPoint.Length > 0 ? GetNodeOrNull(entry.EntryPoint) as RoomExit : null);
 
         Node point = GetNodeOrNull(entry.EntryPoint)
             ?? throw new InvalidOperationException($"The room \"{Name}\" has no entry point named \"{entry.EntryPoint}\".");
-        _arrivedAt = point as RoomExit;
         PixelPosition place = point switch
         {
             RoomExit exit => exit.ArrivalPoint,
@@ -2400,7 +2749,237 @@ public partial class Room : Node2D
             Node2D node => EntityNode.PlaceOf(node),
             _ => throw new InvalidOperationException($"The entry point \"{entry.EntryPoint}\" has no place in the room."),
         };
+        return (place, point as RoomExit);
+    }
+
+    /// <summary>Where a player arriving by <paramref name="entry"/> is put: for the players brought into the room behind
+    /// the one it was set up for, who arrive at the same way in.</summary>
+    /// <param name="entry">Their way in, as <see cref="ArrivalOf"/> reads it.</param>
+    /// <returns>The place arrived at.</returns>
+    public PixelPosition ArrivalPlace(RoomEntry entry) => ArrivalOf(entry).Place;
+
+    /// <summary>Puts the player where their way in says.</summary>
+    /// <param name="entry">Their way in: a place of its own, or the name of an exit or another thing of the room to arrive at.</param>
+    /// <exception cref="InvalidOperationException">The room has nothing of that name, or what it has stands nowhere.</exception>
+    private void PlacePlayer(RoomEntry entry)
+    {
+        (PixelPosition place, RoomExit? arrivedAt) = ArrivalOf(entry);
+        _arrivedAtByPlayer[Player] = arrivedAt;
         Player.Arrive(place, entry.Velocity, entry.Facing);
+    }
+
+    /// <summary>Brings <paramref name="player"/> into the room at <paramref name="place"/>: a co-operative player joined
+    /// here, or brought in behind the player the room was set up for, where they arrive and play as that player does,
+    /// with their own energy full or as this session kept for them. One dead waiting to join again comes in unseen,
+    /// where they are until they come back (<see cref="RespawnPlayer"/>).</summary>
+    /// <param name="player">The player to bring in, of this session, in no room or in this one already.</param>
+    /// <param name="place">Where they arrive, the middle of their body.</param>
+    /// <param name="facing">Which way they face as they arrive.</param>
+    /// <param name="entry">How they arrive, where they came in by a way in together with the player the room was set up
+    /// for: their way back stays shut for them as it does for them. Null where they join here.</param>
+    public void AddPlayer(Player player, PixelPosition place, Facing facing, RoomEntry? entry = null)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        if (player.GetParent() != this)
+        {
+            player.GetParent()?.RemoveChild(player);
+            AddChild(player);
+        }
+
+        player.ZIndex = RoomDepth.Player;
+        if (!_enteredPlayers.Contains(player))
+        {
+            Join(player);
+            _enteredPlayers.Add(player);
+            if (ReferenceEquals(player, _player))
+                _playerEntered = true;
+        }
+
+        player.Arrive(place, PixelVelocity.Zero, facing);
+        if (!player.HasOwnEnergy)
+            Session.GiveOwnEnergy(player);
+        if (entry is not null)
+            _arrivedAtByPlayer[player] = ArrivalOf(entry).ArrivedAt;
+        // Brought in behind the player the room was set up for, whatever they were doing in the room behind is done:
+        // a line swung, a ride ridden and a scope held do not carry into this room.
+        if (entry is not null && !player.IsDeadWaiting && !player.IsDying)
+            player.ChangeState(player.StateAtRest());
+        if (player.IsDeadWaiting)
+            player.Visible = false;
+
+        if (!_playersInRoom.Contains(player))
+        {
+            int slot = Session.PlayerSlot(player);
+            int before = _playersInRoom.FindIndex(other => Session.PlayerSlot(other) > slot);
+            _playersInRoom.Insert(before < 0 ? _playersInRoom.Count : before, player);
+        }
+
+        // Anyone brought in dying with no energy, this player or the one the room was set up for, is dead waiting
+        // here where others live: their pose was playing in the room behind.
+        foreach (Player inRoom in _playersInRoom.ToList())
+            ConvertLocalDeath(inRoom);
+    }
+
+    /// <summary>Takes <paramref name="player"/> out of play whole, where they have died while others live: unseen,
+    /// nothing meets or is met by them, no hold keeps them and nothing clings to slow them, until they come back
+    /// (<see cref="RespawnPlayer"/>).</summary>
+    /// <param name="player">The player taken out of play.</param>
+    private void TakeOutOfPlay(Player player)
+    {
+        player.Visible = false;
+        player.IsDeadWaiting = true;
+        foreach (Collider collider in EntityNode.CollidersOf(player))
+            collider.Enabled = false;
+        if (player.Grip is { } grip)
+            player.LetGoOf(grip);
+        player.SpeedHalvings = 0;
+    }
+
+    /// <summary>Converts a player who came into the room dying with no energy while others in it live into one dead
+    /// waiting to join again: their death pose was playing in the room behind, and does not go on here.</summary>
+    /// <param name="player">The player asked about.</param>
+    private void ConvertLocalDeath(Player player)
+    {
+        if (player.IsDeadWaiting || !player.IsDying || player.EnergyNow > 0)
+            return;
+        if (!_playersInRoom.Any(other => !other.IsDeadWaiting && !other.IsDying))
+            return;
+        _dyingLocal.Remove(player);
+        if (player.DeadWaitingFor < LocalDeathPoseUpdates)
+            player.DeadWaitingFor = LocalDeathPoseUpdates;
+        TakeOutOfPlay(player);
+    }
+
+    /// <summary>Teleports <paramref name="player"/> to Player 1 (or the nearest living player currently inside the
+    /// visible viewport), clearing grapple/grip/velocity and granting brief invincibility so they land safely.</summary>
+    /// <param name="player">The living joined player to teleport.</param>
+    /// <returns>Whether they were teleported.</returns>
+    public bool TeleportPlayerToVisibleAlly(Player player)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        if (player.IsDeadWaiting || player.IsDying)
+            return false;
+        PixelRect view = _coopVisibleRect ?? Session.PlayView;
+        static bool InView(PixelRect rect, PixelPosition pos) =>
+            pos.X.Whole >= rect.Left && pos.X.Whole <= rect.Right && pos.Y.Whole >= rect.Top && pos.Y.Whole <= rect.Bottom;
+
+        Player viewPlayer = ViewPlayer;
+        Player? anchor = !ReferenceEquals(viewPlayer, player) && !viewPlayer.IsDeadWaiting && !viewPlayer.IsDying && InView(view, viewPlayer.Position)
+            ? viewPlayer
+            : _playersInRoom
+                .Where(other => !ReferenceEquals(other, player) && !other.IsDeadWaiting && !other.IsDying && InView(view, other.Position))
+                .OrderBy(other => Math.Abs(other.Position.X.Whole - (view.Left + view.Width / 2)) + Math.Abs(other.Position.Y.Whole - (view.Top + view.Height / 2)))
+                .FirstOrDefault()
+            ?? (!ReferenceEquals(viewPlayer, player) && !viewPlayer.IsDeadWaiting && !viewPlayer.IsDying ? viewPlayer : null)
+            ?? _playersInRoom
+                .Where(other => !ReferenceEquals(other, player) && !other.IsDeadWaiting && !other.IsDying)
+                .OrderBy(other => Math.Abs(other.Position.X.Whole - player.Position.X.Whole) + Math.Abs(other.Position.Y.Whole - player.Position.Y.Whole))
+                .FirstOrDefault();
+        if (anchor is null)
+            return false;
+
+        if (player.Grip is { } grip)
+            player.LetGoOf(grip);
+        Session.Definition.OnCoopPlayerTeleport(Session, this, player);
+        player.SpeedHalvings = 0;
+        player.Arrive(anchor.Position, PixelVelocity.Zero, anchor.Facing);
+        player.ChangeState(player.StateAtRest());
+        player.TrySetForm(anchor.Form);
+        player.BeInvincibleFor(60);
+        if (ReferenceEquals(player, viewPlayer))
+            Session.Camera.TakePlayerAsNew();
+        _offScreenUpdates[player] = 0;
+        return true;
+    }
+
+    /// <summary>Handles on-demand co-op warp hotkeys and short-grace off-screen teleporting for joined players.</summary>
+    /// <param name="stopped">What this update holds still.</param>
+    private void StepCoopTether(Stopped stopped)
+    {
+        if (!Session.Coop || _playersInRoom.Count <= 1 || Session.Mode is not PlayingMode
+            || stopped.HasFlag(Stopped.Player) || StoppedBySequences != Stopped.Nothing || !ViewPlayer.State.LetsPause)
+            return;
+
+        CoopCameraMode mode = Session.Definition.CoopCameraModeOf(Session);
+        PixelRect view = _coopVisibleRect ?? Session.PlayView;
+        const int edgeMargin = 8;
+
+        foreach (Player player in _playersInRoom.ToList())
+        {
+            if (player.IsDeadWaiting || player.IsDying)
+            {
+                _offScreenUpdates[player] = 0;
+                continue;
+            }
+
+            // Manual warp trigger (LT/RT or L+R+Select) works for every living player (including P1) in every co-op camera mode.
+            int slot = Session.PlayerSlot(player);
+            GameInput ownInput = _stepPlayerInputs is not null && slot >= 0 && slot < _stepPlayerInputs.Count
+                ? _stepPlayerInputs[slot]
+                : GameInput.None;
+            if (Session.Definition.CoopTeleportAsked(ownInput))
+            {
+                TeleportPlayerToVisibleAlly(player);
+                continue;
+            }
+
+            if (ReferenceEquals(player, ViewPlayer) || mode == CoopCameraMode.SplitScreen)
+            {
+                _offScreenUpdates[player] = 0;
+                continue;
+            }
+
+            bool outside = player.Position.X.Whole < view.Left - edgeMargin || player.Position.X.Whole > view.Right + edgeMargin
+                || player.Position.Y.Whole < view.Top - edgeMargin || player.Position.Y.Whole > view.Bottom + edgeMargin;
+            if (!outside)
+            {
+                _offScreenUpdates[player] = 0;
+                continue;
+            }
+
+            int count = _offScreenUpdates.GetValueOrDefault(player) + 1;
+            _offScreenUpdates[player] = count;
+            if (count >= OffScreenTeleportGraceUpdates)
+                TeleportPlayerToVisibleAlly(player);
+        }
+    }
+
+    /// <summary>Brings <paramref name="player"/> back into play in this room, where they died while others lived and
+    /// have waited their wait out: at the nearest living player, with their energy full and a little safety, as they
+    /// arrive anywhere. False where no one in the room lives to come back to, or they are not dead.</summary>
+    /// <param name="player">The player waiting to join again.</param>
+    /// <returns>Whether they came back.</returns>
+    public bool RespawnPlayer(Player player)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        if (!player.IsDeadWaiting && !player.IsDying)
+            return false;
+        Player? ally = _playersInRoom
+            .Where(other => !ReferenceEquals(other, player) && !other.IsDeadWaiting && !other.IsDying)
+            .OrderBy(other => Math.Abs(other.Position.X.Whole - player.Position.X.Whole) + Math.Abs(other.Position.Y.Whole - player.Position.Y.Whole))
+            .FirstOrDefault();
+        if (ally is null)
+            return false;
+
+        if (!player.HasOwnEnergy)
+            player.TrackOwnEnergy();
+        player.FillEnergy();
+        player.Visible = true;
+        foreach (Collider collider in EntityNode.CollidersOf(player))
+            collider.Enabled = true;
+        if (player.Grip is { } grip)
+            player.LetGoOf(grip);
+        player.SpeedHalvings = 0;
+        player.Weapons.ResetWithRoom();
+        player.Arrive(ally.Position, PixelVelocity.Zero, ally.Facing);
+        player.ChangeState(player.StateAtRest());
+        player.BeInvincibleFor(180);
+        player.IsDeadWaiting = false;
+        player.DeadWaitingFor = 0;
+        _dyingLocal.Remove(player);
+        if (ReferenceEquals(player, Player))
+            Session.Camera.TakePlayerAsNew();
+        return true;
     }
 
     /// <summary>Takes everything that left during the update out of the room for good.</summary>
@@ -2539,14 +3118,19 @@ public partial class Room : Node2D
         if (Area.Length == 0 || !MapShown)
             return;
         RoomPlace place = Place;
-        int x = Player.Position.X.Whole, y = Player.Position.Y.Whole;
-        if (x < 0 || y < 0 || x >= Terrain.WidthInPixels || y >= Terrain.HeightInPixels)
-            return;
-        int column = place.MapCell.X + x / MapCellSize.X, row = place.MapCell.Y + y / MapCellSize.Y;
-        Session.Progress.MarkExplored(place.Area, column, row);
         string maps = Session.Definition.AreasFolder;
-        if (row > 0 && maps.Length > 0 && AreaMaps.Of(Session, maps, place.Area).CellAt(column, row) is { ExploresAbove: true })
-            Session.Progress.MarkExplored(place.Area, column, row - 1);
+        foreach (Player player in _playersInRoom)
+        {
+            if (player.IsDeadWaiting)
+                continue;
+            int x = player.Position.X.Whole, y = player.Position.Y.Whole;
+            if (x < 0 || y < 0 || x >= Terrain.WidthInPixels || y >= Terrain.HeightInPixels)
+                continue;
+            int column = place.MapCell.X + x / MapCellSize.X, row = place.MapCell.Y + y / MapCellSize.Y;
+            Session.Progress.MarkExplored(place.Area, column, row);
+            if (row > 0 && maps.Length > 0 && AreaMaps.Of(Session, maps, place.Area).CellAt(column, row) is { ExploresAbove: true })
+                Session.Progress.MarkExplored(place.Area, column, row - 1);
+        }
     }
 
     /// <summary>
@@ -2587,20 +3171,21 @@ public partial class Room : Node2D
             return;
         }
 
-        if (Player.State is DyingState)
+        Player viewPlayer = ViewPlayer;
+        if (viewPlayer.State is DyingState)
             return;
-        if (Player.ViewFollowsSlowly is { } slowly)
+        if (viewPlayer.ViewFollowsSlowly is { } slowly)
         {
-            Session.Camera.TrackSlowly(Player.Position, slowly.Step, slowly.Middle, frozen);
+            Session.Camera.TrackSlowly(viewPlayer.Position, slowly.Step, slowly.Middle, frozen);
         }
         else
         {
             // The view leads a player on the way up, which a rise gravity has slowed to rest or past it still is
             // until their state turns it into a fall: by their own word for it, not by the sign of their speed.
             var tracking = new ViewTracking(
-                Player.ViewFacing == Facing.Right ? _playerInView.X : _playerInView.Y,
-                Player.IsRising, ViewAboveWhileRising, ViewAboveOtherwise);
-            Session.Camera.Track(_playerAtUpdateStart, Player.Position, tracking, frozen);
+                viewPlayer.ViewFacing == Facing.Right ? _playerInView.X : _playerInView.Y,
+                viewPlayer.IsRising, ViewAboveWhileRising, ViewAboveOtherwise);
+            Session.Camera.Track(_playerAtUpdateStart, viewPlayer.Position, tracking, frozen);
         }
 
         foreach (ViewFloor floor in _viewFloors)
@@ -2666,11 +3251,14 @@ public partial class Room : Node2D
         }
     }
 
+    /// <summary>What of the room is currently visible on the display: the zoomed-out FitAll rectangle when active, otherwise the standard display.</summary>
+    public PixelRect VisibleDisplay => _coopVisibleRect ?? Session.Shown.RectOf(Session.Camera);
+
     /// <summary>
     /// The area the room's liquid is drawn across, and any look drawn in its place, in the room's own pixels: all the
     /// display shows, past the room's edges too, so that a liquid's level fills the view however wide it is (#4505).
     /// </summary>
-    public PixelRect LiquidArea => Session.Shown.RectOf(Session.Camera);
+    public PixelRect LiquidArea => VisibleDisplay;
 
     /// <summary>Puts every node where its exact place says, with the room where the display has it.</summary>
     private void ShowAll()
@@ -2680,7 +3268,7 @@ public partial class Room : Node2D
         Camera camera = Session.Camera;
         ShownView shown = Session.Shown;
         ViewReach reach = _reach ?? throw NotSetUp();
-        reach.Update(Player.Position, _playerInView.X, _playerInView.Y, ViewAboveWhileRising, ViewAboveOtherwise);
+        reach.Update(ViewPlayer.Position, _playerInView.X, _playerInView.Y, ViewAboveWhileRising, ViewAboveOtherwise);
 
         // The reach is what a camera following the player could show: a camera moved by a door's passage, or held by
         // the room, is checked against nothing.
@@ -2692,9 +3280,6 @@ public partial class Room : Node2D
         // only the part the room covers. Its liquid is drawn across the whole display.
         Rect2 area = DrawnArea;
         PixelRect display = shown.RectOf(camera);
-        int left = Math.Max(display.Left, Mathf.FloorToInt(area.Position.X)), top = Math.Max(display.Top, Mathf.FloorToInt(area.Position.Y));
-        var onDisplay = new PixelRect(left, top,
-            Math.Max(0, Math.Min(display.Right, Mathf.CeilToInt(area.End.X)) - left), Math.Max(0, Math.Min(display.Bottom, Mathf.CeilToInt(area.End.Y)) - top));
 
         // The room is put on screen where the display has it, the camera's view among it. A shake throws about what
         // it reaches of the room: its tiles, its backdrops, what its enemies have launched and left. The player and the
@@ -2705,8 +3290,59 @@ public partial class Room : Node2D
         Vector2I thrown = quake?.Thrown ?? Vector2I.Zero;
         Vector2I corner = shown.CornerOf(camera);
         // The room itself is drawn between pixels where things are shown finely; what is placed by the view is placed
-        // by its whole corner either way.
-        Position = EntityNode.ShownFinely ? -shown.DrawnCornerOf(camera) : new Vector2(-corner.X, -corner.Y);
+        // by its whole corner either way. In FitAll co-op camera mode with 2+ living players, smoothly zoom out and
+        // centre on all living players while keeping the HUD at 1x.
+        List<Player> livingForZoom = Session.Coop && _playersInRoom.Count > 1
+            ? [.. _playersInRoom.Where(player => !player.IsDeadWaiting && !player.IsDying)]
+            : [];
+        if (livingForZoom.Count > 1 && Session.Definition.CoopCameraModeOf(Session) == CoopCameraMode.FitAll
+            && !shown.IsHeld && !ViewHeld)
+        {
+            int minX = livingForZoom.Min(player => player.Position.X.Whole);
+            int maxX = livingForZoom.Max(player => player.Position.X.Whole);
+            int minY = livingForZoom.Min(player => player.Position.Y.Whole);
+            int maxY = livingForZoom.Max(player => player.Position.Y.Whole);
+            float neededW = Math.Max(display.Width, (maxX - minX) + 96f);
+            float neededH = Math.Max(display.Height, (maxY - minY) + 80f);
+            float targetZoom = Math.Clamp(Math.Min(display.Width / neededW, display.Height / neededH), 0.5f, 1f);
+            _coopZoom += (targetZoom - _coopZoom) * 0.15f;
+            if (Math.Abs(_coopZoom - targetZoom) < 0.005f)
+                _coopZoom = targetZoom;
+
+            float halfW = (display.Width * 0.5f) / _coopZoom;
+            float halfH = (display.Height * 0.5f) / _coopZoom;
+            float cx = (minX + maxX) * 0.5f;
+            float cy = (minY + maxY) * 0.5f;
+            if (area.Size.X > halfW * 2f)
+                cx = Math.Clamp(cx, area.Position.X + halfW, area.End.X - halfW);
+            else if (area.Size.X > 0)
+                cx = area.Position.X + area.Size.X * 0.5f;
+            if (area.Size.Y > halfH * 2f)
+                cy = Math.Clamp(cy, area.Position.Y + halfH, area.End.Y - halfH);
+            else if (area.Size.Y > 0)
+                cy = area.Position.Y + area.Size.Y * 0.5f;
+
+            Scale = new Vector2(_coopZoom, _coopZoom);
+            Position = new Vector2(
+                display.Width * 0.5f - shown.Margin.X - cx * _coopZoom,
+                display.Height * 0.5f - shown.Margin.Y - cy * _coopZoom);
+            _coopVisibleRect = new PixelRect(
+                Mathf.FloorToInt(cx - halfW),
+                Mathf.FloorToInt(cy - halfH),
+                Mathf.CeilToInt(halfW * 2f),
+                Mathf.CeilToInt(halfH * 2f));
+        }
+        else
+        {
+            _coopZoom = 1f;
+            _coopVisibleRect = null;
+            Scale = Vector2.One;
+            Position = EntityNode.ShownFinely ? -shown.DrawnCornerOf(camera) : new Vector2(-corner.X, -corner.Y);
+        }
+        PixelRect shownDisplay = _coopVisibleRect ?? display;
+        int left = Math.Max(shownDisplay.Left, Mathf.FloorToInt(area.Position.X)), top = Math.Max(shownDisplay.Top, Mathf.FloorToInt(area.Position.Y));
+        var onDisplay = new PixelRect(left, top,
+            Math.Max(0, Math.Min(shownDisplay.Right, Mathf.CeilToInt(area.End.X)) - left), Math.Max(0, Math.Min(shownDisplay.Bottom, Mathf.CeilToInt(area.End.Y)) - top));
         Terrain.Thrown = quake is { ThrowsTiles: true } ? thrown : Vector2I.Zero;
         // The room's rock shown turned, where light stops turns with it.
         Terrain.TurnLight(ShownTurn is { } turning
@@ -2725,9 +3361,11 @@ public partial class Room : Node2D
             backdrop.ShowWave(waver?.WaveOver(this, corner.Y, Mathf.FloorToInt(backdrop.Position.Y)));
         }
         foreach (OverlayEffect overlay in _roomEffects.OfType<OverlayEffect>())
-            overlay.Follow(screenAt, onDisplay, display);
-        Liquid?.Follow(display);
+            overlay.Follow(screenAt, onDisplay, shownDisplay);
+        Liquid?.Follow(shownDisplay);
         EntityNode.Show(Player, ShownTurn is { } turn ? turn.Turned(Player.Position) : Player.Position);
+        foreach (Player player in _playersInRoom.Skip(1))
+            EntityNode.Show(player, player.Position);
         foreach (Enemy enemy in _enemies)
         {
             enemy.ShowPosition();
@@ -2737,8 +3375,8 @@ public partial class Room : Node2D
         foreach (Projectile projectile in _projectiles)
         {
             projectile.ShowPosition();
-            // What the player launches is shown with them where the room is shown turned.
-            if (ShownTurn is { } launchedTurn && ReferenceEquals(projectile.Launcher, Player))
+            // What the players launch is shown with them where the room is shown turned.
+            if (ShownTurn is { } launchedTurn && projectile.Launcher is Player launcher && _playersInRoom.Contains(launcher))
                 EntityNode.Show(projectile, launchedTurn.Turned(projectile.Position));
         }
         foreach (Pickup pickup in _pickups)

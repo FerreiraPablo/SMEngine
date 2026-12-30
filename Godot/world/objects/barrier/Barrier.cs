@@ -491,7 +491,7 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
         StepLook();
 
         if (Values.OpensAroundPlayer && !IsOpen && _showingName == "closed" && EntityNode.ColliderOf(this, ColliderRole.Solid) is { } around
-            && around.RoomRect.Contains(Room.Player.Position.X.Whole, Room.Player.Position.Y.Whole))
+            && Room.PlayersInRoom.Any(who => !who.IsDeadWaiting && around.RoomRect.Contains(who.Position.X.Whole, who.Position.Y.Whole)))
         {
             Open();
         }
@@ -505,7 +505,7 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
         Collider? solid = EntityNode.ColliderOf(this, ColliderRole.Solid);
         if (solid is null)
             return;
-        bool inside = solid.RoomRect.OverlapsOrTouches(Room.Player.BodyRect);
+        bool inside = Room.PlayersInRoom.Any(who => !who.IsDeadWaiting && solid.RoomRect.OverlapsOrTouches(who.BodyRect));
         if (_playerWasInside && !inside)
             Close();
         _playerWasInside = inside;
@@ -513,8 +513,9 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
 
     /// <summary>Whether the player is nearer than <see cref="OpensWhenNear"/> both across and down, by the whole pixels each stands on.</summary>
     protected virtual bool PlayerIsNear =>
-        Math.Abs(Room.Player.Position.X.Whole - Position.X.Whole) < OpensWhenNear &&
-        Math.Abs(Room.Player.Position.Y.Whole - Position.Y.Whole) < OpensWhenNear;
+        Room.PlayersInRoom.Any(who => !who.IsDeadWaiting
+            && Math.Abs(who.Position.X.Whole - Position.X.Whole) < OpensWhenNear
+            && Math.Abs(who.Position.Y.Whole - Position.Y.Whole) < OpensWhenNear);
 
     /// <summary>
     /// For one that opens when the player is near: goes on from a look that has played out, the look that follows
@@ -733,7 +734,8 @@ public partial class Barrier : RoomObject, IHittable, ITriggerTarget, Engine.Act
     /// <param name="showing">What plays its look, held where it is while this says so.</param>
     /// <returns>True while it is to wait.</returns>
     protected virtual bool WaitsToShut(TimelinePlayer showing) =>
-        ShutsOnceClear && IsOpen && _showingName == "let_go" && showing.IsAtStepStart && showing.Current.Cues.Contains("shut") && Covers(Room.Player.BodyRect);
+        ShutsOnceClear && IsOpen && _showingName == "let_go" && showing.IsAtStepStart && showing.Current.Cues.Contains("shut")
+        && Room.PlayersInRoom.Any(who => !who.IsDeadWaiting && Covers(who.BodyRect));
 
     /// <summary>Takes up the look of that name and plays its first update on this one.</summary>
     /// <param name="name">The look's name, as <see cref="Show"/> takes it.</param>

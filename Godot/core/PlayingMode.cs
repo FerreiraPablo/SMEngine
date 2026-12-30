@@ -58,6 +58,9 @@ public partial class PlayingMode : GameMode, IRoomPlay
     /// <summary>What is shown over play; null until the mode takes control, and for a game that shows nothing.</summary>
     private GameHud? _hud;
 
+    /// <summary>Dynamic same-room split-screen overlay when co-op camera is set to SplitScreen; sits beneath the HUD.</summary>
+    private CoopSplitView? _splitView;
+
     /// <summary>The notice shown over play, where one is (<see cref="GameSession.RequestNotice"/>).</summary>
     private readonly MessageNotice _notice = new() { Name = "Notice" };
 
@@ -78,6 +81,8 @@ public partial class PlayingMode : GameMode, IRoomPlay
     {
         AddChild(_notice);
         _hud = Session.Definition.CreateHud();
+        _splitView = new CoopSplitView { Layer = (_hud?.Layer ?? 10) - 1 };
+        AddChild(_splitView);
         if (_hud is not null)
         {
             _hud.ShowsControls = PlayerPlays;
@@ -151,7 +156,20 @@ public partial class PlayingMode : GameMode, IRoomPlay
         _roomScene = scene;
         _notice.Close();
         _room.Setup(Session, Session.Player, entry, asksForMusic: true);
+
+        // Every other player of the session comes in behind the first, at the same way in: one of them through a door
+        // takes them all with them, and none is left in the room behind. Staggered a little apart, where the way in
+        // has room for them.
+        PixelPosition arrival = _room.ArrivalPlace(entry);
+        foreach (Actors.Player player in Session.Players.Skip(1))
+        {
+            int slot = Session.PlayerSlot(player);
+            int shift = slot switch { 1 => -16, 2 => 16, 3 => -32, _ => 0 };
+            _room.AddPlayer(player, arrival + PixelOffset.FromWhole(shift, 0), entry.Facing, entry);
+        }
+
         _hud?.Refresh(Session, _room);
+        _splitView?.SetActive(false);
 
         // What the room left drew is let go of, and so is what its C# objects made and held: those are freed only as
         // the collector reaches them, which on a device that makes little garbage can be never, so they are collected
@@ -230,9 +248,32 @@ public partial class PlayingMode : GameMode, IRoomPlay
     /// Whether this update's input asks for the pause and play may give it: the player's state lets it be asked for
     /// (<see cref="PlayerState.LetsPause"/>), they have entered no exit on this update, which is gone through instead, and the game lets the pause be asked for here.
     /// </summary>
-    private bool PauseIsAsked() =>
-        _terms.MayPause && _input.WasPressed(GameAction.Pause) && Session.Player.State.LetsPause && Room.ExitEntered is null &&
-        Session.Definition.PauseMayBeAsked(Session, Room);
+    private bool PauseIsAsked()
+    {
+        if (!Session.Coop || Session.CoopInputs.Count == 0)
+            return _terms.MayPause && _input.WasPressed(GameAction.Pause) && Session.Player.State.LetsPause
+                && Room.ExitEntered is null && Session.Definition.PauseMayBeAsked(Session, Room);
+
+        // Any living player's Start asks for the pause, as the first player's does alone: a dead player's Start asks
+        // to come back instead, and is answered before play, never here; and a Start that joined or brought a player
+        // back on this very update asks for nothing, being spent on that.
+        bool asked = false;
+        foreach (Actors.Player player in Room.PlayersInRoom)
+        {
+            if (player.IsDeadWaiting || _startSpentThisUpdate.Contains(player))
+                continue;
+            int slot = Session.PlayerSlot(player);
+            GameInput own = slot >= 0 && slot < Session.CoopInputs.Count ? Session.CoopInputs[slot] : _input;
+            if (own.WasPressed(GameAction.Pause) && player.State.LetsPause)
+            {
+                asked = true;
+                break;
+            }
+        }
+
+        return _terms.MayPause && asked && Room.ExitEntered is null
+            && Session.Definition.PauseMayBeAsked(Session, Room);
+    }
 
     /// <summary>
     /// Plays one update of play on the terms given, and returns the mode in control next. The notice is play's own:
@@ -251,7 +292,10 @@ public partial class PlayingMode : GameMode, IRoomPlay
     private GameMode KeepingNotice(GameMode next)
     {
         if (!ReferenceEquals(next, this))
+        {
             _notice.Close();
+            _splitView?.SetActive(false);
+        }
         return next;
     }
 
@@ -266,15 +310,24 @@ public partial class PlayingMode : GameMode, IRoomPlay
         input = _hud?.WithControlsHeld(input) ?? input;
         (_terms, _input) = (terms, input);
 
-        // The player's state plays its part in the update's beginning first: what it gives way to is the state the
-        // whole update is played in, the pause and what the update holds still decided by it. Only the room's
-        // opening may still wait, where the state that gave way says it does.
-        bool opensStill = Room.Player.GiveWayAsUpdateBegins();
+        // The players' states play their part in the update's beginning first: what each gives way to is the state
+        // the whole update is played in, the pause and what the update holds still decided by it. Only the room's
+        // opening may still wait, where a state that gave way says it does.
+        bool opensStill = false;
+        foreach (Actors.Player player in Room.PlayersInRoom)
+        {
+            if (!player.IsDeadWaiting && player.GiveWayAsUpdateBegins())
+                opensStill = true;
+        }
 
         // A pause asked for outside an update of play, or one an update could not give, comes before play goes on.
         if (terms.MayPause && Session.TakePauseRequest() is { } askedBy)
             return Session.Definition.CreatePauseMode(this, askedBy);
-        Room.Step(input, WhatIsStopped(), this, opensStill);
+
+        // Players joining and coming back from death are put into the room here, before it is played and outside
+        // every pass over it: a gamepad pressing Start joined them, and the wait out, in their inputs above.
+        ConsumeCoopJoins();
+        Room.Step(input, WhatIsStopped(), this, opensStill, Session.CoopInputs.Count > 0 ? Session.CoopInputs : null);
 
         // A message asked for by the time the room's objects have played is shown at once: the rest of the update,
         // the room's and play's own, is played on the update the message hands back.
@@ -299,7 +352,13 @@ public partial class PlayingMode : GameMode, IRoomPlay
         if (NextMessage(input, followsAnother: true) is { } next)
             return next;
         if (_firstMessage is { CutSoundsOff: true })
-            Session.Player.ResumeSoundsAfterSilence();
+        {
+            foreach (Actors.Player player in Room.PlayersInRoom)
+            {
+                if (!player.IsDeadWaiting)
+                    player.ResumeSoundsAfterSilence();
+            }
+        }
         _firstMessage = null;
         if (!Room.UpdateIsSuspended)
             return this;
@@ -362,10 +421,13 @@ public partial class PlayingMode : GameMode, IRoomPlay
             Session.Saves.Write(Session.Slot, SaveData.Capture(Session, save.Room.Length > 0 ? save.Room : _roomScene, save.EntryPoint));
         }
         _hud?.Refresh(Session, Room);
+        _splitView?.Refresh(Session, Room, _hud?.StripHeight ?? 0);
         StepNotice();
 
         // A player who began to die on this update is the game's from the next: it plays their death over this play.
-        if (Room.EnergySettled == EmptyEnergy.Dying)
+        // Where others live on, the death is that one player's alone (even if it is Player 1) and play goes on
+        // without them: only where every player is dead (party wipe) is the game's death / game over played.
+        if (Room.PartyDiedThisUpdate || (Room.PlayersInRoom.Count <= 1 && Room.EnergySettled == EmptyEnergy.Dying))
             return Session.Definition.CreateDeathMode(this);
 
         // What saved a player whose energy was gone takes the place of whatever else the update began: a service that
@@ -406,5 +468,61 @@ public partial class PlayingMode : GameMode, IRoomPlay
     /// (<see cref="Player.Stops"/>) and what the room's playing sequences do
     /// (<see cref="RoomSequence.Stops"/>), unless a game's own play says otherwise.
     /// </summary>
-    protected virtual Stopped WhatIsStopped() => Session.Player.Stops | Room.StoppedBySequences;
+    /// <summary>What the state of the view's player holds still, and the room's sequences: in co-operative play, only
+    /// the first living player's state holds the room, as one player's does alone; another player's death pose or
+    /// refilling holds nothing for everyone else.</summary>
+    protected virtual Stopped WhatIsStopped() => Room.ViewPlayer.Stops | Room.StoppedBySequences;
+
+    /// <summary>
+    /// Puts co-operative players into the room for this update, before it is played: one waiting to join again whose
+    /// wait is out and whose gamepad pressed Start comes back where the living are, and one whose gamepad pressed
+    /// Start to join is made and arrives beside the view's player. A join the game will not yet allow waits where it
+    /// was asked, until play allows it. Nothing where play is one player's, or no player waits.
+    /// </summary>
+    /// <summary>The players whose Start press was spent joining or coming back on the update being played: it asks
+    /// for no pause beside.</summary>
+    private readonly HashSet<Actors.Player> _startSpentThisUpdate = [];
+
+    private void ConsumeCoopJoins()
+    {
+        _startSpentThisUpdate.Clear();
+        // Only where play itself is in control: beneath a pause, a message or a passage no one joins or comes back,
+        // and their presses wait kept until play is theirs again.
+        if (Session.Mode is not PlayingMode || !Session.Coop || Session.CoopInputs.Count == 0)
+            return;
+
+        foreach (Actors.Player player in Room.PlayersInRoom.ToList())
+        {
+            if (!player.IsDeadWaiting || player.DeadWaitingFor < Room.RespawnWaitUpdates)
+                continue;
+            int slot = Session.PlayerSlot(player);
+            bool pressed = slot >= 0 && slot < Session.CoopInputs.Count
+                && Session.CoopInputs[slot].WasPressed(GameAction.Pause);
+            if ((pressed || Session.CoopRespawnPressedSlots.Contains(slot)) && Room.RespawnPlayer(player))
+            {
+                _startSpentThisUpdate.Add(player);
+                Session.CoopRespawnPressedSlots.Remove(slot);
+            }
+        }
+
+        while (Session.TakePendingJoin() is { } device)
+        {
+            if (!Session.Definition.CoopJoinAllowed(Session, Room))
+            {
+                Session.RequeueJoin(device);
+                break;
+            }
+
+            if (Session.AddPlayer() is not { } joined)
+                break;
+            Actors.Player view = Room.ViewPlayer;
+            int slot = Session.PlayerSlot(joined);
+            Session.CoopDeviceSlots[device] = slot;
+            int shift = slot switch { 1 => -16, 2 => 16, 3 => -32, _ => 0 };
+            Room.AddPlayer(joined, view.Position + PixelOffset.FromWhole(shift, 0), view.Facing);
+            joined.BeInvincibleFor(120);
+            _startSpentThisUpdate.Add(joined);
+            Godot.GD.Print($"[coop] controller {device} joined as Player {slot + 1}");
+        }
+    }
 }

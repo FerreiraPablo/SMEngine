@@ -256,7 +256,7 @@ public partial class FallingSpores : OverlayEffect, Engine.Looks.IOnlyLook, Engi
     {
         if (_room is { } room && _kinds.Count > 0)
         {
-            PixelRect view = room.Session.Shown.RectOf(room.Session.Camera);
+            PixelRect view = room.VisibleDisplay;
             Rect2 area = room.DrawnArea;
             LieAbout(area, view);
             if (_updates > 0)

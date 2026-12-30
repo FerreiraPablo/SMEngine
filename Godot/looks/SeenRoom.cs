@@ -49,7 +49,7 @@ public sealed partial class SeenRoom : IViewOf
 
     /// <summary>The part of the room the display shows.</summary>
     [ForMods]
-    private LookRect View => LookRect.Of(_room.Session.Shown.RectOf(_room.Session.Camera));
+    private LookRect View => LookRect.Of(_room.VisibleDisplay);
 
     /// <summary>The player.</summary>
     [ForMods]

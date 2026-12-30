@@ -56,6 +56,11 @@ public sealed partial class SaveData
     /// <summary>The equipment in the slots of the player's loadout, in order; none in a save of a player with nothing in one.</summary>
     public List<string>? Slotted { get; set; }
 
+    /// <summary>How much energy each player of a co-operative game had, by their place among the session's players, the
+    /// first among them; null in a save of a game one player plays, which the amount of energy alone says. Arsenal,
+    /// capacities and the rest are one save's, as they are one game's.</summary>
+    public List<int>? PlayersEnergy { get; set; }
+
     /// <summary>The scene of the room the player resumes in.</summary>
     public string Room { get; set; } = "";
 
@@ -84,6 +89,19 @@ public sealed partial class SaveData
     public static SaveData Capture(GameSession session, string room, string entryPoint)
     {
         Inventory inventory = session.Player.Inventory;
+        // The first player's own energy, where they keep one apart from the shared arsenal, is the save's energy amount,
+        // and every player's is kept by their place besides. Never save a player at 0 energy (e.g. if an ally saves
+        // while Player 1 is dead-waiting), or loading the save would immediately kill Player 1 in the save room.
+        static int SavedEnergy(Player player) =>
+            player.IsDeadWaiting || player.IsDying || player.EnergyNow <= 0
+                ? Math.Max(1, player.EnergyCapacity)
+                : player.EnergyNow;
+
+        Dictionary<string, int> amounts = inventory.Amounts.ToDictionary(amount => amount, inventory.Amount);
+        if (session.Player.HasOwnEnergy)
+            amounts[Inventory.Energy] = SavedEnergy(session.Player);
+        else if (amounts.TryGetValue(Inventory.Energy, out int savedEnergy) && savedEnergy <= 0)
+            amounts[Inventory.Energy] = Math.Max(1, inventory.Capacity(Inventory.Energy));
         return new SaveData
         {
             Facts = [.. session.Progress.Facts.Order(StringComparer.Ordinal)],
@@ -92,7 +110,8 @@ public sealed partial class SaveData
             GameUpdates = session.Progress.GameUpdates,
             Owned = [.. inventory.Owned.Order(StringComparer.Ordinal)],
             SwitchedOn = [.. inventory.SwitchedOn.Order(StringComparer.Ordinal)],
-            Amounts = inventory.Amounts.ToDictionary(amount => amount, inventory.Amount),
+            Amounts = amounts,
+            PlayersEnergy = session.Players.Count > 1 ? [.. session.Players.Select(SavedEnergy)] : null,
             Capacities = inventory.Amounts.ToDictionary(amount => amount, inventory.Capacity),
             CarriedOver = [.. inventory.CarriedOver.Order(StringComparer.Ordinal)],
             CarriedCapacities = inventory.Amounts.Where(amount => inventory.CarriedCapacity(amount) > 0).ToDictionary(amount => amount, inventory.CarriedCapacity),
@@ -149,6 +168,15 @@ public sealed partial class SaveData
             inventory.SetCapacity(amount, capacity);
         foreach ((string amount, int quantity) in Amounts)
             inventory.Restore(amount, quantity);
+        // Never resume a loaded save with 0 energy (including legacy/corrupted saves where P1 was saved dead-waiting),
+        // which would trigger an immediate death/Game Over loop in the save room.
+        int energyCapacity = inventory.Capacity(Inventory.Energy);
+        if (energyCapacity > 0 && inventory.Amount(Inventory.Energy) <= 0)
+            inventory.Restore(Inventory.Energy, energyCapacity);
+        // Each co-operative player's energy is kept for the player made in their place to take up as they join.
+        session.PendingPlayerEnergies = PlayersEnergy is { } saved
+            ? [.. saved.Select(energy => energy > 0 ? energy : Math.Max(1, energyCapacity))]
+            : null;
         inventory.RestoreCarriedOver(CarriedOver ?? [], CarriedCapacities ?? []);
         inventory.RestoreSlotted(Slotted ?? []);
     }

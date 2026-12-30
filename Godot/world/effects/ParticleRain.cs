@@ -207,7 +207,7 @@ public partial class ParticleRain : OverlayEffect, ISeenInItsPlace, ISteppedLook
     {
         if (_room is not { } room)
             return;
-        PixelRect shown = room.Session.Shown.RectOf(room.Session.Camera);
+        PixelRect shown = room.VisibleDisplay;
         if (_over != shown)
         {
             LieOver(room, shown);
@@ -266,7 +266,7 @@ public partial class ParticleRain : OverlayEffect, ISeenInItsPlace, ISteppedLook
     {
         if (_room is not { } room)
             return;
-        PixelRect shown = room.Session.Shown.RectOf(room.Session.Camera);
+        PixelRect shown = room.VisibleDisplay;
         const float seconds = Engine.Core.GameSession.LookClockStep;
         Fall(room);
         _lightning ??= [.. room.GetChildren().OfType<ColourEffect>().Where(effect => LightningEffect.Length > 0 && effect.EffectName == LightningEffect)];

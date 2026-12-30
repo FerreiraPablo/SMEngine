@@ -134,15 +134,17 @@ public partial class Hazard : RoomObject, Engine.Looks.IDrawnByLook
     /// </summary>
     protected virtual void Touch()
     {
-        Player player = Room.Player;
-        if (!Area.Overlaps(player.BodyRect) || player.BodyPowers.Any(power => power.IsActive))
-            return;
-        // Its hit is a touch, as an enemy's is: the hurt it gives lasts as a touch's does, not as the terrain's, and
-        // the player is knocked away from where it stands by where the two are in whole pixels, to the right when level.
-        if (Values.HitDamage > 0 || Values.HitsWithoutDamage)
+        // Every living player in its region is hit, each knocked away from where it stands by where the two are in
+        // whole pixels, to the right when level, as a touch's hurt to each.
+        foreach (Player player in Room.PlayersInRoom)
         {
-            var away = new PixelOffset(Pixels.FromWhole(player.Position.X.Whole >= Position.X.Whole ? 1 : -1), Pixels.Zero);
-            player.TakeHit(new Hit(Values.HitDamage, HitSide.Neutral, HitKind.Contact) { Direction = away, Source = this }, player.Hurtbox);
+            if (player.IsDeadWaiting || !Area.Overlaps(player.BodyRect) || player.BodyPowers.Any(power => power.IsActive))
+                continue;
+            if (Values.HitDamage > 0 || Values.HitsWithoutDamage)
+            {
+                var away = new PixelOffset(Pixels.FromWhole(player.Position.X.Whole >= Position.X.Whole ? 1 : -1), Pixels.Zero);
+                player.TakeHit(new Hit(Values.HitDamage, HitSide.Neutral, HitKind.Contact) { Direction = away, Source = this }, player.Hurtbox);
+            }
         }
     }
 

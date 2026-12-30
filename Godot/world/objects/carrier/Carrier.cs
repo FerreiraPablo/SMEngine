@@ -81,6 +81,10 @@ public partial class Carrier : RoomObject
     /// <summary>The end of its line it began at, and the end it is on its way to.</summary>
     private PixelPosition _home, _goal;
 
+    /// <summary>Who is riding it, where it is carrying: everyone taken with the player who set it off, held at its
+    /// hold place together and let go together at the far end.</summary>
+    private readonly List<Player> _riders = [];
+
     /// <summary>The area the player stands in to be taken.</summary>
     public virtual PixelRect Area => new(Position.X.Whole - Size.X / 2, Position.Y.Whole - Size.Y / 2, Size.X, Size.Y);
 
@@ -97,25 +101,49 @@ public partial class Carrier : RoomObject
         Position = FarEnd;
         IsAtFarEnd = true;
         Take(Room.Player);
+        // Whoever else is in the room was set down here with them, and rides home together.
+        _riders.Clear();
+        _riders.AddRange(Room.PlayersInRoom.Where(who => !who.IsDeadWaiting));
     }
 
     /// <inheritdoc/>
     protected override void OnStep()
     {
-        Player player = Room.Player;
         if (Does == Doing.Waiting)
         {
-            bool asked = Takes == Taking.StoodOn || player.Input.WasPressed(new GameAction(AskedBy));
-            if (asked && player.State.InControl && player.IsOnGround && player.Reaches(Area))
-                Take(player);
+            // Any living player standing in its area, asking where it is asked, sets it off with whoever stands there.
+            foreach (Player who in Room.PlayersInRoom)
+            {
+                if (who.IsDeadWaiting)
+                    continue;
+                bool asked = Takes == Taking.StoodOn || who.Input.WasPressed(new GameAction(AskedBy));
+                if (asked && who.State.InControl && who.IsOnGround && who.Reaches(Area))
+                {
+                    Take(who);
+                    break;
+                }
+            }
+
             return;
+        }
+
+        // Riders brought in behind the first after this carrier was set up, held as they arrived riding, are taken along.
+        foreach (Player who in Room.PlayersInRoom)
+        {
+            if (!who.IsDeadWaiting && who.State is HeldState && !_riders.Contains(who))
+                _riders.Add(who);
         }
 
         PixelOffset left = _goal - Position;
         PixelOffset by = Heading.Of(left).Velocity(Pixels.FromNumber(Speed)).OverOneUpdate;
         bool arrives = left.X.Abs() <= by.X.Abs() && left.Y.Abs() <= by.Y.Abs();
         Position = arrives ? _goal : Position + by;
-        player.Position = Position + PixelOffset.FromWhole(HoldsAt.X, HoldsAt.Y);
+        foreach (Player rider in _riders)
+        {
+            if (!rider.IsDeadWaiting)
+                rider.Position = Position + PixelOffset.FromWhole(HoldsAt.X, HoldsAt.Y);
+        }
+
         ShowPosition();
         if (!arrives)
             return;
@@ -125,11 +153,18 @@ public partial class Carrier : RoomObject
         {
             if (Ride.Length > 0)
                 Room.Session.Service<CarriedRide>().Leave(Ride);
+            _riders.Clear();
             Room.EnterExit(GetNode<RoomExit>(Exit));
             return;
         }
 
-        player.Release();
+        foreach (Player rider in _riders)
+        {
+            if (!rider.IsDeadWaiting)
+                rider.Release();
+        }
+
+        _riders.Clear();
     }
 
     /// <summary>Where its line's far end is.</summary>
@@ -141,6 +176,18 @@ public partial class Carrier : RoomObject
     {
         player.Hold();
         player.Position = Position + PixelOffset.FromWhole(HoldsAt.X, HoldsAt.Y);
+        _riders.Clear();
+        foreach (Player who in Room.PlayersInRoom)
+        {
+            if (!who.IsDeadWaiting && who.Reaches(Area))
+            {
+                who.Hold();
+                _riders.Add(who);
+            }
+        }
+
+        if (!_riders.Contains(player))
+            _riders.Add(player);
         _goal = IsAtFarEnd ? _home : FarEnd;
         Does = Doing.Carrying;
     }

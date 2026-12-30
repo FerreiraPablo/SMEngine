@@ -75,7 +75,7 @@ public partial class BossEncounter : RoomObject
             return;
         if (!_started)
         {
-            if (!Area.Overlaps(Room.Player.BodyRect))
+            if (!Room.PlayersInRoom.Any(who => !who.IsDeadWaiting && Area.Overlaps(who.BodyRect)))
                 return;
             _started = true;
             if (GetNodeOrNull(Boss) is Enemy boss)

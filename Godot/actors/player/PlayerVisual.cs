@@ -133,6 +133,13 @@ public partial class PlayerVisual : Node2D
         // A timeline's start is its first picture's first update, and is not stepped: so the step the next update
         // falls in is the one this update shows. A look shown by a count of play's shows the step that count is at.
         int step = CountedStep(player) ?? _player.StepIndex;
+        if (_player.Timeline.Steps.Count == 0)
+        {
+            ShowNothing(picture);
+            return;
+        }
+
+        step = Math.Clamp(step, 0, _player.Timeline.Steps.Count - 1);
         Shown = _player.Timeline.Steps[step];
         picture.Show(Shown);
         Colour(player, picture);
@@ -168,8 +175,8 @@ public partial class PlayerVisual : Node2D
     protected static void Flicker(ActorVisual visual, bool flickers, bool flashes, bool onOddCount)
     {
         ArgumentNullException.ThrowIfNull(visual);
-        visual.SetShown(!flickers || !flashes || !onOddCount);
-        visual.SelfModulate = visual.SelfModulate with { A = flickers && !flashes ? SeenThrough : 1 };
+        visual.SetShown(true);
+        visual.SelfModulate = visual.SelfModulate with { A = !flickers ? 1 : !flashes ? SeenThrough : onOddCount ? 0.25f : 1 };
     }
 
     /// <summary>Called each update the player is shown, before their look is found: what of the game's own is counted on whatever is shown.</summary>

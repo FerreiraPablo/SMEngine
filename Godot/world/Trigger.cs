@@ -84,8 +84,8 @@ public partial class Trigger : Node2D, IPlaced
     [Export]
     public Condition? PresentWhen { get; set; }
 
-    /// <summary>Whether the player was inside the region in the update before: for one that fires while touched, whether they touched it and its condition held.</summary>
-    private bool _playerWasInside;
+    /// <summary>Whether each player was inside the region in the update before: for one that fires while touched, whether they touched it and its condition held.</summary>
+    private readonly Dictionary<Actors.Player, bool> _wasInsideBy = [];
 
     /// <summary>Whether it has fired since the room was set up.</summary>
     private bool _fired;
@@ -99,7 +99,7 @@ public partial class Trigger : Node2D, IPlaced
     /// <summary>Puts the trigger in its starting state.</summary>
     internal void Setup()
     {
-        _playerWasInside = false;
+        _wasInsideBy.Clear();
         _fired = false;
         _firedWhileHeld = false;
     }
@@ -124,10 +124,21 @@ public partial class Trigger : Node2D, IPlaced
     /// <param name="room">The room being played, asked for its player, its terrain and what of it is held still.</param>
     /// <param name="playerBody">What the player's state has reach the triggers: their body, or a reach of the state's own.</param>
     /// <param name="raised">Empty as the room's pass over its triggers begins, and filled by them as it goes.</param>
-    internal void Step(Room room, PixelRect playerBody, Dictionary<PixelRect, bool> raised)
+    internal void Step(Room room, PixelRect playerBody, Dictionary<PixelRect, bool> raised) =>
+        Step(room, playerBody, raised, room.Player);
+
+    /// <summary>Fires if the trigger may and <paramref name="player"/> has come into the region for the first time, or,
+    /// for one that fires while touched, if they touch it on this update: as <see cref="Step(Room, PixelRect, Dictionary{PixelRect, bool})"/>,
+    /// for that player instead of the room's.</summary>
+    /// <param name="room">The room being played.</param>
+    /// <param name="playerBody">What the player's state has reach the triggers: their body, or a reach of the state's own.</param>
+    /// <param name="raised">Empty as the room's pass over its triggers begins, and filled by them as it goes.</param>
+    /// <param name="player">The player whose coming in is asked about.</param>
+    internal void Step(Room room, PixelRect playerBody, Dictionary<PixelRect, bool> raised, Actors.Player player)
     {
         ArgumentNullException.ThrowIfNull(room);
         ArgumentNullException.ThrowIfNull(raised);
+        ArgumentNullException.ThrowIfNull(player);
 
         // One that fires for an entry point has fired, or not, as the room was set up.
         if (AtEntry.Length > 0)
@@ -140,14 +151,17 @@ public partial class Trigger : Node2D, IPlaced
             Fire(room);
         }
 
-        Actors.Player player = room.Player;
         bool middleInside = Area.Contains(player.Position.X.Whole, player.Position.Y.Whole);
         if (UsedBy.Length > 0)
         {
-            // One used by a press fires for the press alone, as often as it is pressed.
+            // One used by a press fires for the press alone, as often as it is pressed: once in a pass over the
+            // room's triggers, though several players press it together on the one update.
             bool at = (MeetsMiddle ? middleInside : Area.Overlaps(playerBody)) && player.State.InControl && player.IsOnGround;
             if (!at || !player.Input.WasPressed(new Input.GameAction(UsedBy)) || (OnlyWhen is not null && !OnlyWhen.IsTrue(room)))
                 return;
+            if (raised.GetValueOrDefault(Area))
+                return;
+            raised[Area] = true;
             FireByRoomObject(room, raised);
             if (room.AnswersMoments)
                 room.Happens(RoomMoments.TriggerUsed, Name.ToString());
@@ -166,16 +180,16 @@ public partial class Trigger : Node2D, IPlaced
             bool holds = touched && (OnlyWhen is null || OnlyWhen.IsTrue(room));
             if (holds)
                 FireByRoomObject(room, raised);
-            bool came = holds && !_playerWasInside;
-            _playerWasInside = holds;
+            bool came = holds && !_wasInsideBy.GetValueOrDefault(player);
+            _wasInsideBy[player] = holds;
             if (came)
                 TellOfEntering(room);
             return;
         }
 
         bool inside = MeetsMiddle ? middleInside : Area.Overlaps(playerBody);
-        bool entered = inside && !_playerWasInside;
-        _playerWasInside = inside;
+        bool entered = inside && !_wasInsideBy.GetValueOrDefault(player);
+        _wasInsideBy[player] = inside;
         if (!entered || (_fired && !room.AnswersMoments) || (OnlyWhen is not null && !OnlyWhen.IsTrue(room)))
             return;
         if (!_fired)

@@ -41,10 +41,13 @@ public partial class Item : RoomObject, IFinishesAfterMessages
     private Stage _stage;
 
     /// <summary>
-    /// Whether the player has touched it, uncovered, as it lay: it is collected on its next turn, wherever they are by
-    /// then.
+    /// Whether a player has touched it, uncovered, as it lay: it is collected on its next turn, wherever they are by
+    /// then, to that player.
     /// </summary>
     private bool _touched;
+
+    /// <summary>The player who touched it as it lay, to whom it is given and whose its pickup then is.</summary>
+    private Player? _touchedBy;
 
     /// <summary>Whether it lies in the room, covered or not, and has not been collected.</summary>
     internal virtual bool LiesUntaken => _stage == Stage.Lying;
@@ -139,8 +142,11 @@ public partial class Item : RoomObject, IFinishesAfterMessages
     /// </summary>
     protected override void OnMeetPlayer()
     {
-        if (_stage == Stage.Lying && !IsCovered && Room.Player.Reaches(Area) && Room.ObjectPlaces.TakeForOneTurn())
+        if (_stage == Stage.Lying && !IsCovered && MeetingPlayer.Reaches(Area) && Room.ObjectPlaces.TakeForOneTurn())
+        {
             _touched = true;
+            _touchedBy = MeetingPlayer;
+        }
     }
 
     /// <inheritdoc/>
@@ -177,7 +183,8 @@ public partial class Item : RoomObject, IFinishesAfterMessages
             return;
         _touched = false;
 
-        Inventory inventory = Room.Player.Inventory;
+        Player toucher = _touchedBy ?? Room.Player;
+        Inventory inventory = toucher.Inventory;
         if (Type.GrantsEquipment.Length > 0)
             inventory.Collect(Type.GrantsEquipment);
         foreach (string equipment in Type.SwitchesOff)
@@ -189,7 +196,21 @@ public partial class Item : RoomObject, IFinishesAfterMessages
         if (Type.Expands.Length > 0)
         {
             inventory.Expand(Type.Expands, Type.ExpandsBy);
-            if (Type.Fills)
+            if (Type.Expands == Inventory.Energy && toucher.HasOwnEnergy)
+            {
+                // The capacity is shared by every player; an Energy Tank fills every living player to full just as
+                // it fills the picker, and non-filling expansions grant every living player the added amount.
+                foreach (Player player in Room.PlayersInRoom)
+                {
+                    if (player.IsDeadWaiting)
+                        continue;
+                    if (Type.Fills)
+                        player.FillEnergy();
+                    else
+                        player.AddEnergy(ReferenceEquals(player, toucher) ? Type.Adds : Type.ExpandsBy);
+                }
+            }
+            else if (Type.Fills)
                 inventory.Fill(Type.Expands);
             else
                 inventory.Add(Type.Expands, Type.Adds);
@@ -207,7 +228,7 @@ public partial class Item : RoomObject, IFinishesAfterMessages
         // The game says how it is heard and how long its message holds, from its type as it lies.
         ItemAnnouncement announced =
             Room.Session.Definition.AnnouncesItem(Room.Session, LiesInShell ? Type.InShell : Type);
-        if (!Room.Player.AnnouncesItemLater(this, announced))
+        if (!toucher.AnnouncesItemLater(this, announced))
         {
             string message = Type.Message;
             if (Type.FirstMessage.Length > 0 && !Room.Session.Progress.Has(Type.FirstTakenFact))
@@ -220,7 +241,7 @@ public partial class Item : RoomObject, IFinishesAfterMessages
             announced.Announce(Room.Session, message, from: this);
         }
 
-        Room.Player.OnItemCollected(this);
+        toucher.OnItemCollected(this);
         if (Room.AnswersMoments)
             Room.Happens(RoomMoments.ItemCollected, RememberedAs, TypeFile);
         _stage = Stage.AwaitingMessage;
@@ -232,7 +253,7 @@ public partial class Item : RoomObject, IFinishesAfterMessages
     {
         foreach (ActorVisual visual in EntityNode.ChildrenOf<ActorVisual>(this))
             visual.SetShown(false);
-        Room.Player.OnItemPickupEnded();
+        (_touchedBy ?? Room.Player).OnItemPickupEnded();
         if (!Tells.IsEmpty)
             this.Tell(Tells, TellsWhat);
 
