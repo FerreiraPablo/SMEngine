@@ -49,6 +49,12 @@ public partial class DeviceInputSource : Node
     /// <summary>The controllers read, by Godot's numbers for them, as they stood when they last came or went.</summary>
     private HashSet<int> _controllers = [];
 
+    /// <summary>The controllers read, in the order Godot gives them, as they stood when they last came or went: the first is the one held where no button was pressed on any.</summary>
+    private IReadOnlyList<int> _controllersInOrder = [];
+
+    /// <summary>What the devices were last said to be (<see cref="TakeDevices"/>), and Godot's numbers for the controllers it was said of; none before the first, and once a controller comes or goes, as another may then have a number.</summary>
+    private (int? Held, int? Played, DevicesUsed Said)? _devicesSaid;
+
     /// <summary>
     /// The controller the player plays on, by Godot's number for it: the read one whose button was last pressed; none
     /// before one is, once a key, the mouse or a finger is used after it, and once it goes.
@@ -110,7 +116,9 @@ public partial class DeviceInputSource : Node
     {
         ArgumentNullException.ThrowIfNull(options);
         _controllerInput = new ControllerInput(options);
-        _controllers = [.. Controllers.Read()];
+        _controllersInOrder = [.. Controllers.Read()];
+        _controllers = [.. _controllersInOrder];
+        _devicesSaid = null;
     }
 
     /// <inheritdoc/>
@@ -125,7 +133,9 @@ public partial class DeviceInputSource : Node
     private void ControllersChanged(long controller, bool connected)
     {
         RawButtons.Forget((int)controller);
-        _controllers = [.. Controllers.Read()];
+        _controllersInOrder = [.. Controllers.Read()];
+        _controllers = [.. _controllersInOrder];
+        _devicesSaid = null;
         if (_controllerPlayed is int played && !_controllers.Contains(played))
             Play(null);
         if (Controllers.LastPressed is int pressed && !_controllers.Contains(pressed))
@@ -344,6 +354,21 @@ public partial class DeviceInputSource : Node
         }
 
         return pushed;
+    }
+
+    /// <summary>
+    /// The controllers the player has now: the one held (<see cref="Controllers.Held"/>) and the one played on
+    /// (<see cref="Controllers.Played"/>), each as an update's input tells of it (<see cref="ControllerInput.Used"/>). Godot is
+    /// asked of a controller only as another comes to be held or played on, and as one comes or goes.
+    /// </summary>
+    public DevicesUsed TakeDevices()
+    {
+        int? held = Controllers.LastPressed ?? (_controllersInOrder.Count > 0 ? _controllersInOrder[0] : null), played = Controllers.Played;
+        if (_devicesSaid is { } said && said.Held == held && said.Played == played)
+            return said.Said;
+        var devices = new DevicesUsed(held is int holds ? ControllerInput.Used(holds) : null, played is int plays ? ControllerInput.Used(plays) : null);
+        _devicesSaid = (held, played, devices);
+        return devices;
     }
 
     /// <summary>The pointer as it stands now, with what was asked of it since the last call.</summary>

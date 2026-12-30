@@ -252,26 +252,34 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
     public virtual new PixelPosition Position { get; set; }
 
     /// <summary>
-    /// The player's speed, apart from any dash. Across, a state that steers keeps it as a size carried the way the
-    /// player travels (<see cref="Steer"/>); a state that throws the player about sets it outright.
+    /// The player's speed, apart from any dash: across, less than nothing leftward; down, less than nothing upward.
+    /// Setting it changes the speed and nothing else: their course up or down is as it was. What gives the player a
+    /// speed up or down of its own gives it with its course (<see cref="BeGivenSpeed"/>).
     /// </summary>
     public virtual PixelVelocity Velocity
     {
         get => _velocity;
-        set
-        {
-            // An upward speed is a rise. A speed left as it was keeps what it was: a rise that gravity has brought to
-            // rest, or past it, is still a rise until the state the player is in turns it into a fall.
-            if (value.Y.IsNegative)
-                Course = Course is Course.Falling or Course.RisingOutOfAFall ? Course.RisingOutOfAFall : Course.Rising;
-            else if (value.Y != _velocity.Y)
-                Course = Course is Course.Falling or Course.RisingOutOfAFall ? Course.Falling : Course.AtRest;
-            _velocity = value;
-        }
+        set => _velocity = value;
     }
 
-    /// <summary>What <see cref="Velocity"/> says; set here directly where whether the player rises or falls is said beside it.</summary>
+    /// <summary>What <see cref="Velocity"/> says.</summary>
     private PixelVelocity _velocity;
+
+    /// <summary>
+    /// Gives the player <paramref name="speed"/> outright, as what throws them about or takes hold of them does, and
+    /// settles their course up or down by it. An upward speed is a rise. A speed up or down left as it was keeps the
+    /// course it had: a rise that gravity has brought to rest, or past it, is still a rise until the state the player
+    /// is in turns it into a fall. Any other ends a rise or a drift, and leaves a fall a fall.
+    /// </summary>
+    /// <param name="speed">Their speed across and down, in pixels an update.</param>
+    public virtual void BeGivenSpeed(PixelVelocity speed)
+    {
+        if (speed.Y.IsNegative)
+            Course = Course is Course.Falling or Course.RisingOutOfAFall ? Course.RisingOutOfAFall : Course.Rising;
+        else if (speed.Y != _velocity.Y)
+            Course = Course is Course.Falling or Course.RisingOutOfAFall ? Course.Falling : Course.AtRest;
+        Velocity = speed;
+    }
 
     /// <summary>
     /// Whether the player is on the way up. Gravity slowing a rise to rest, or past it, does not end it: the state
@@ -280,7 +288,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
     public virtual bool IsRising => Course is Course.Rising or Course.RisingOutOfAFall;
 
     /// <summary>The player's course up or down: at rest, rising, adrift or falling. It is one thing at a time, and is kept apart from the speed.</summary>
-    protected virtual Course Course { get; private set; }
+    public virtual Course Course { get; private set; }
 
     /// <summary>Ends a fall, whatever else the player's course is: a rise goes on as a rise.</summary>
     protected virtual void EndFall() =>
@@ -345,28 +353,21 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
     /// </summary>
     public virtual Pixels LandingSpeed { get; private set; }
 
-    /// <summary>The size of the speed the player came down at this update, the way they were held to be going (<see cref="HeldSpeedUpOrDown"/>).</summary>
-    private Pixels _landingHeld;
-
-    /// <summary>
-    /// The size of the player's speed up or down the way they are held to be going: a fall's is its speed downward; a
-    /// rise's, and that of a player adrift, its speed upward, which is less than nothing once gravity has worn it
-    /// past rest and they come down.
-    /// </summary>
-    public virtual Pixels HeldSpeedUpOrDown => IsRising || IsAdrift ? -_velocity.Y : _velocity.Y;
+    /// <summary>The course the player was on as they came down this update, at <see cref="LandingSpeed"/>; at rest when they did not.</summary>
+    private Course _courseLanded;
 
     /// <summary>
     /// Whether the player's speed up or down reads as at least <paramref name="whole"/> whole pixels an update, as
-    /// the game reads speeds (<see cref="ISpeedReadings.ReachesWhole"/>). What asks how fast they rise or fall asks this.
+    /// the game reads speeds on the course they are on (<see cref="ISpeedReadings.ReachesWhole"/>). What asks how fast they rise or fall asks this.
     /// </summary>
     /// <param name="whole">The whole pixels an update it must read as.</param>
     /// <returns>Whether it does.</returns>
-    public virtual bool MovesUpOrDownAtLeast(int whole) => Readings.ReachesWhole(HeldSpeedUpOrDown, whole);
+    public virtual bool MovesUpOrDownAtLeast(int whole) => Readings.ReachesWhole(_velocity.Y, Course, whole);
 
-    /// <summary>Whether the speed the player came down at this update reads as at least <paramref name="whole"/> whole pixels an update, read the same way.</summary>
+    /// <summary>Whether the speed the player came down at this update reads as at least <paramref name="whole"/> whole pixels an update, read the same way, on the course they came down on.</summary>
     /// <param name="whole">The whole pixels an update it must read as.</param>
     /// <returns>Whether it does.</returns>
-    public virtual bool LandedAtLeast(int whole) => Readings.ReachesWhole(_landingHeld, whole);
+    public virtual bool LandedAtLeast(int whole) => Readings.ReachesWhole(LandingSpeed, _courseLanded, whole);
 
     /// <summary>
     /// Lands the player on their feet at <paramref name="speed"/>: they are at rest up and down and across, steered,
@@ -380,7 +381,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
     public virtual void Land(Pixels speed, bool keepsSpeedAcross = false)
     {
         LandingSpeed = speed;
-        _landingHeld = IsRising || IsAdrift ? -speed : speed;
+        _courseLanded = Course;
         _cameDown = true;
         FallFromRest();
         if (keepsSpeedAcross)
@@ -696,47 +697,6 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
     /// <returns>How the move went.</returns>
     public virtual MoveResult MoveBodyDown(Pixels distance, MoveOptions options) => Noted(Room.Mover.MoveDown(Body, distance, Tied(options)));
 
-    /// <summary>The tethers that tie the player now, in the order they tied them (<see cref="Components.Tether"/>).</summary>
-    private readonly List<Tether> _tiedBy = [];
-
-    /// <summary>How many tethers tie the player now.</summary>
-    public virtual int TethersOnThem => _tiedBy.Count;
-
-    /// <summary>Notes that <paramref name="tether"/> has tied the player.</summary>
-    /// <param name="tether">The tether, which has just tied them.</param>
-    internal virtual void NoteTiedBy(Tether tether) => _tiedBy.Add(tether);
-
-    /// <summary>Notes that <paramref name="tether"/> ties the player no longer.</summary>
-    /// <param name="tether">The tether, which has ended.</param>
-    internal virtual void NoteUntiedBy(Tether tether) => _tiedBy.Remove(tether);
-
-    /// <summary>
-    /// The pixels the player's place is kept within by the tethers that tie them: what is within every one's limit,
-    /// which is nothing where two leave nothing between them; null while none ties them.
-    /// </summary>
-    public virtual PixelRect? TetherLimit
-    {
-        get
-        {
-            if (_tiedBy.Count == 0)
-                return null;
-            PixelRect within = _tiedBy[0].Limit;
-            for (int index = 1; index < _tiedBy.Count; index++)
-            {
-                PixelRect limit = _tiedBy[index].Limit;
-                int left = Math.Max(within.Left, limit.Left), top = Math.Max(within.Top, limit.Top);
-                within = new PixelRect(left, top, Math.Max(0, Math.Min(within.Right, limit.Right) - left), Math.Max(0, Math.Min(within.Bottom, limit.Bottom) - top));
-            }
-
-            return within;
-        }
-    }
-
-    /// <summary>A move's options with what the player's tethers keep them within, for a move of their body.</summary>
-    /// <param name="options">How the move meets terrain and solids.</param>
-    /// <returns>The same options while nothing ties them; otherwise those kept within the tethers' limit.</returns>
-    protected virtual MoveOptions Tied(MoveOptions options) => TetherLimit is { } limit ? options with { KeptWithin = limit } : options;
-
     /// <summary>
     /// Whether something of the game's keeps the player in the state they are in on this update, whatever their
     /// movement met or their input asked: only the state's own end still takes them out of it. Asked once they have
@@ -751,16 +711,6 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
     /// that moves them whatever their state.
     /// </summary>
     public virtual SlowFollowing? ViewFollowsSlowly => State.ViewFollowsSlowly(this);
-
-    /// <summary>
-    /// Moves the player's middle down by <paramref name="drop"/> whole pixels as they shrink into a smaller form, or as
-    /// far as the room leaves room for: the smaller body's own drop, which only the room itself stops. A game says how
-    /// the room is felt for.
-    /// </summary>
-    /// <remarks>Plainly by a move of the body down that only solid ground stops short.</remarks>
-    /// <param name="drop">How far, in whole pixels.</param>
-    protected internal virtual void DropIntoSmallerForm(int drop) =>
-        MoveBodyDown(Pixels.FromWhole(drop), BodyMoves with { StoppedBySolids = false });
 
     /// <summary>Tries a move of the player's body across without making it; what it reached counts as a made move's does.</summary>
     /// <param name="distance">How far the move would go, leftward when less than nothing.</param>
@@ -968,9 +918,6 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
     /// </summary>
     public virtual PlayerMedium Medium => _medium ??= FindMedium();
 
-    /// <summary>Whether the player's head is under the room's liquid, whatever their equipment makes of it.</summary>
-    public virtual bool HeadIsInLiquid => Room.Liquid is { } liquid && IsIn(liquid, Head);
-
     /// <summary>The rules of the player's amounts that have been applied, each by what it says, with the count it keeps.</summary>
     private readonly Dictionary<AmountRuleData, AmountRule> _amountRules = [];
 
@@ -991,15 +938,6 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
         }
     }
 
-    /// <summary>Whether the player's feet are in the room's liquid, whatever their equipment makes of it.</summary>
-    public virtual bool FeetAreInLiquid => Room.Liquid is { } liquid && IsIn(liquid, Feet);
-
-    /// <summary>Whether a point of the player is in a liquid the player meets: one held back, as behind glass, is not met (<see cref="Liquid.IsMet"/>).</summary>
-    /// <param name="liquid">The room's liquid.</param>
-    /// <param name="point">The point, in the room, as the player's feet or head.</param>
-    /// <returns>Whether it is.</returns>
-    protected virtual bool IsIn(Liquid liquid, PixelPosition point) => liquid.IsMet && liquid.IsSubmerged(point);
-
     /// <summary>
     /// The speed the player last came down onto ground at, for a landing that is not on their feet. A state that
     /// brings the player down some other way than <see cref="Land"/> says so here.
@@ -1008,15 +946,9 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
     public virtual void CameDownAt(Pixels speed)
     {
         LandingSpeed = speed;
-        _landingHeld = IsRising || IsAdrift ? -speed : speed;
+        _courseLanded = Course;
         _cameDown = true;
     }
-
-    /// <summary>Whether the player's feet are in a liquid that hinders them.</summary>
-    public virtual bool IsHinderedByLiquid => HinderingLiquid(Feet) is not null;
-
-    /// <summary>Whether the top of the player's body is in a liquid that hinders them.</summary>
-    public virtual bool IsWhollyInLiquid => HinderingLiquid(Head) is not null;
 
     /// <summary>
     /// The move values of the state named <paramref name="state"/>, in the medium the player is in: those that stand
@@ -1102,28 +1034,6 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
             int y = down < 0 ? -HalfHeight : down > 0 ? HalfHeight : -(HalfHeight / 3);
             return Position + PixelOffset.FromWhole(across * Values.HalfWidth, y);
         }
-    }
-
-    /// <summary>
-    /// Adds to the ongoing damage the player takes this update, from something that is touching them. It is taken with
-    /// the room's own, unless the player's equipment cancels its source.
-    /// </summary>
-    /// <param name="source">What does it, by the name the player's values cancel it by.</param>
-    /// <param name="hundredths">How much it does on this update, in hundredths of a point of energy, 0 or more.</param>
-    public virtual void AddOngoingDamage(string source, int hundredths)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(source);
-        ArgumentOutOfRangeException.ThrowIfNegative(hundredths);
-        if (!IsCancelled(source))
-            _addedOngoing += hundredths;
-    }
-
-    /// <summary>Gives the player a body power, not yet active.</summary>
-    /// <param name="power">The power, which the game keeps hold of to make it active.</param>
-    public virtual void AddBodyPower(BodyPower power)
-    {
-        ArgumentNullException.ThrowIfNull(power);
-        _bodyPowers.Add(power);
     }
 
     /// <summary>The player has come into a room: their values are read the first time, and their weapons are reset with the room.</summary>
@@ -1303,7 +1213,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
     public virtual void Arrive(PixelPosition place, PixelVelocity velocity, Facing facing)
     {
         Position = place;
-        Velocity = velocity;
+        BeGivenSpeed(velocity);
         Facing = facing;
 
         // Arriving is neither a landing nor a crossing of a surface.
@@ -1555,7 +1465,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
             if (Room.TellsLooks)
                 Room.Signal(Engine.Looks.LookSignals.PlayerLanded, Feet, new Engine.Looks.LandingFacts(LandingSpeed.ToNumber()));
         }
-        (LandingSpeed, _landingHeld) = (Pixels.Zero, Pixels.Zero);
+        (LandingSpeed, _courseLanded) = (Pixels.Zero, Course.AtRest);
         (_cameDown, _groundStoppedMove, _stoppedOnTile) = (false, false, null);
         _wasOnGround = onGround;
 
@@ -1612,35 +1522,6 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
     {
     }
 
-    /// <summary>Leaves the liquid's splash, and asks for its sound, as the player's feet cross its surface either way.</summary>
-    protected virtual void Splash()
-    {
-        Liquid? liquid = Room.Liquid;
-        bool inLiquid = liquid is not null && IsIn(liquid, Feet);
-        bool crossed = _feetWereInLiquid is bool before && before != inLiquid;
-        _feetWereInLiquid = inLiquid;
-        if (!crossed || liquid is null)
-            return;
-        if (liquid.Type.SplashEffect.Length > 0)
-            Room.Spawn(Effect.Of(FrameTimeline.Read(Room.Content, liquid.Type.SplashEffect), new PixelPosition(Position.X, liquid.Surface)));
-        string sound = inLiquid ? liquid.Type.SplashSound : liquid.Type.SplashOutSound;
-        if (sound.Length > 0)
-            Room.Sounds.Request(sound, channel: "liquid");
-        if (Room.TellsLooks)
-            Room.Signal(inLiquid ? Engine.Looks.LookSignals.PlayerEnteredLiquid : Engine.Looks.LookSignals.PlayerLeftLiquid, new PixelPosition(Position.X, liquid.Surface), new Engine.Looks.LiquidFacts(liquid.TypeFile));
-        OnSplashed(liquid, inLiquid);
-    }
-
-    /// <summary>
-    /// Called as the player's feet have crossed a liquid's surface, once the splash is left and its sound asked for:
-    /// what a game's player asks for here follows the splash's sound. The engine's player does nothing.
-    /// </summary>
-    /// <param name="liquid">The liquid whose surface was crossed.</param>
-    /// <param name="entered">Whether the feet went into it; otherwise they came out.</param>
-    protected virtual void OnSplashed(Liquid liquid, bool entered)
-    {
-    }
-
     /// <summary>Called at the start of each update, before weapons fire and the input is asked.</summary>
     protected virtual void BeforeState()
     {
@@ -1671,252 +1552,10 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
     protected virtual PlayerState? ChooseState(PlayerState current) => SwingAsked(current) ?? DodgeAsked(current) ?? StoredDashAsked(current) ?? AirMoveAsked(current);
 
     /// <summary>
-    /// What the input asks of a player who has a swing, plainly: standing or running, with what it needs, the press of
-    /// its action swings (<see cref="SwingingState"/>). Null where it asks none.
-    /// </summary>
-    /// <param name="current">The state the player is in.</param>
-    /// <returns>The swing; null for none.</returns>
-    protected virtual PlayerState? SwingAsked(PlayerState current)
-    {
-        if (Values.Swing is null && Values.Swings is null)
-            return null;
-        CountSwingActionsHeld();
-        if (IsInputLockedFromState)
-            return null;
-        bool onGround = current is StandingState or RunningState;
-        bool inAir = !onGround && current.InControl && !IsOnGround;
-        foreach (SwingData swing in SwingsInOrder())
-        {
-            if (swing.Action.Length == 0 || !(swing.InAir == true ? inAir : onGround) || !HasWhatItNeeds(swing.Needs ?? ""))
-                continue;
-            (int held, int letGoAfter) = _swingActions[swing.Action];
-            bool asked = swing.Asked switch
-            {
-                SwingAsk.Tapped => letGoAfter > 0 && (swing.HeldUpdates is not { } most || letGoAfter < most),
-                SwingAsk.Held => held > 0 && held == (swing.HeldUpdates ?? 1),
-                _ => held == 1,
-            };
-            if (asked)
-                return SwingingState.Of(this, swing);
-        }
-
-        return null;
-    }
-
-    /// <summary>The player's swings in the order they are asked: the plain one, then the named ones as written.</summary>
-    /// <returns>The swings; none for a player with none.</returns>
-    protected virtual IEnumerable<SwingData> SwingsInOrder()
-    {
-        if (Values.Swing is { } plain)
-            yield return plain;
-        if (Values.Swings is { } named)
-        {
-            foreach (SwingData swing in named.Values)
-                yield return swing;
-        }
-    }
-
-    /// <summary>
     /// For each action a swing is asked by: how many updates it has been held since it was last pressed, this one
     /// counted, and, on the update it is let go, how many it had been held.
     /// </summary>
     private readonly Dictionary<string, (int Held, int LetGoAfter)> _swingActions = [];
-
-    /// <summary>Counts this update's holding of each action a swing is asked by.</summary>
-    protected virtual void CountSwingActionsHeld()
-    {
-        foreach (SwingData swing in SwingsInOrder())
-        {
-            if (swing.Action.Length > 0)
-                _swingActions.TryAdd(swing.Action, (0, 0));
-        }
-
-        foreach (string name in _swingActions.Keys.ToArray())
-        {
-            var action = new GameAction(name);
-            int before = _swingActions[name].Held;
-            int held = _input.WasPressed(action) ? 1 : before > 0 && _input.IsHeld(action) ? before + 1 : 0;
-            _swingActions[name] = (held, held == 0 ? before : 0);
-        }
-    }
-
-    /// <summary>The updates left before the player may dodge again (<see cref="PlayerValues.DodgeWaitUpdates"/>).</summary>
-    private Countdown _dodgeWait;
-
-    /// <summary>Whether the player waits out a dodge just made, and may not dodge.</summary>
-    public virtual bool WaitsToDodge => _dodgeWait.IsRunning;
-
-    /// <summary>Whether the player has dodged in the air since they last stood on the ground: one dodge is theirs until they land.</summary>
-    private bool _dodgedInAir;
-
-    /// <summary>
-    /// What the input asks of a player who can dodge, plainly: in control, with what it needs, the press of its action
-    /// dodges the way they face (<see cref="DodgingState"/>), once in the air until they next stand on the ground. Null
-    /// where it asks none.
-    /// </summary>
-    /// <param name="current">The state the player is in.</param>
-    /// <returns>The dodge; null for none.</returns>
-    protected virtual PlayerState? DodgeAsked(PlayerState current)
-    {
-        if (Values.DodgeAction is not { Length: > 0 } action || Values.DodgeUpdates is not > 0 || Values.DodgeSpeed is null)
-            return null;
-        if (IsOnGround)
-            _dodgedInAir = false;
-        if (IsInputLockedFromState || !current.InControl || !_input.WasPressed(new GameAction(action)) || !HasWhatItNeeds(Values.DodgeNeeds ?? ""))
-            return null;
-        if ((!IsOnGround && _dodgedInAir) || WaitsToDodge)
-            return null;
-        _dodgedInAir = !IsOnGround;
-        return DodgingState.Of(this, Facing == Facing.Right ? 1 : -1);
-    }
-
-    /// <summary>The updates left in which the jump pressed still jumps as from the ground, after walking off a floor.</summary>
-    private Countdown _ledgeGrace;
-
-    /// <summary>Begins the grace a player's values give them after walking off a floor (<see cref="PlayerValues.LedgeGraceUpdates"/>).</summary>
-    internal virtual void BeginLedgeGrace()
-    {
-        if (Values.LedgeGraceUpdates is { } updates && updates > 0)
-            _ledgeGrace = Countdown.Of(updates + 1);
-    }
-
-    /// <summary>The updates left for which a jump pressed in the air is kept for the landing (<see cref="PlayerValues.JumpPressBufferUpdates"/>).</summary>
-    private Countdown _jumpPressKept;
-
-    /// <summary>Keeps this update's press of the jump for a landing, where the player's values keep one, and counts down one kept.</summary>
-    protected virtual void KeepJumpPress()
-    {
-        if (Values.JumpPressBufferUpdates is not { } kept || kept <= 0)
-            return;
-        _jumpPressKept = _input.WasPressed(GameAction.Jump) ? Countdown.Of(kept + 1) : _jumpPressKept.Stepped();
-    }
-
-    /// <summary>The most a dash's speed gets to now, by the player's values and what they can do.</summary>
-    public virtual Pixels DashCapNow => Pixels.FromNumber(Values.DashBoostNeeds.Length > 0 && Inventory.Can(Values.DashBoostNeeds) ? Values.BoostedDashCap : Values.DashCap);
-
-    /// <summary>Whether the player's dash is at its full speed.</summary>
-    public virtual bool DashIsFull => !DashSpeed.IsZero && DashSpeed >= DashCapNow;
-
-    /// <summary>The updates left for which a stored dash is kept.</summary>
-    private Countdown _dashStored;
-
-    /// <summary>Whether the player has a dash stored, to be launched by.</summary>
-    public virtual bool HasStoredDash => _dashStored.IsRunning;
-
-    /// <summary>
-    /// Stores the player's dash, where it is at its full speed and their values let them store one
-    /// (<see cref="PlayerValues.StoredDashUpdates"/>): it is kept for that long, whatever becomes of the dash itself.
-    /// </summary>
-    /// <returns>Whether it was stored.</returns>
-    public virtual bool StoreDash()
-    {
-        if (Values.StoredDashUpdates is not { } updates || updates <= 0 || !DashIsFull)
-            return false;
-        _dashStored = Countdown.Of(updates);
-        return true;
-    }
-
-    /// <summary>Spends the dash the player has stored.</summary>
-    /// <returns>Whether there was one.</returns>
-    public virtual bool SpendStoredDash()
-    {
-        bool had = HasStoredDash;
-        _dashStored = Countdown.Over;
-        return had;
-    }
-
-    /// <summary>
-    /// What the input asks of a player who can store a dash, plainly: running with their dash at its full speed, down
-    /// pressed stores it, and the state is then asked itself; on the ground with one stored, the jump pressed spends
-    /// it and launches them (<see cref="LaunchedState"/>), ahead where the way ahead is held without up, and
-    /// otherwise straight up. Null where it asks neither.
-    /// </summary>
-    /// <param name="current">The state the player is in.</param>
-    /// <returns>The state asked for; null for none.</returns>
-    protected virtual PlayerState? StoredDashAsked(PlayerState current)
-    {
-        if (Values.StoredDashUpdates is not { } updates || updates <= 0 || IsInputLockedFromState)
-            return null;
-        if (current is RunningState && _input.WasPressed(GameAction.Down))
-        {
-            StoreDash();
-            return null;
-        }
-
-        if (!HasStoredDash || !JumpPressed || current is not (StandingState or CrouchingState or RunningState))
-            return null;
-        SpendStoredDash();
-        return _input.IsHeld(ActionAhead) && !_input.IsHeld(GameAction.Up)
-            ? LaunchedState.Of(this, Facing == Facing.Right ? 1 : -1, 0)
-            : LaunchedState.Of(this, 0, -1);
-    }
-
-    /// <summary>Whether the player may jump off a wall: their values say so and they have what it needs.</summary>
-    public virtual bool MayWallJump => Values.CanWallJump == true && HasWhatItNeeds(Values.WallJumpNeeds ?? "");
-
-    /// <summary>How many more times the player may jump again in the air before they next stand on the ground.</summary>
-    public virtual int AirJumpsLeft => HasWhatItNeeds(Values.AirJumpNeeds ?? "") ? Math.Max(0, (Values.AirJumps ?? 0) - _airJumpsMade) : 0;
-
-    /// <summary>How many times the player has jumped again in the air since they last stood on the ground, as the plain asking counts them.</summary>
-    private int _airJumpsMade;
-
-    /// <summary>
-    /// The side of the player a wall they could jump off is on: one within their reach of it
-    /// (<see cref="PlayerValues.WallJumpReach"/>), the side behind them looked at first. None with no wall so near.
-    /// </summary>
-    /// <returns>The side; null for no wall.</returns>
-    public virtual Facing? WallToJumpFrom()
-    {
-        Facing behind = Facing.Opposite();
-        return IsWithinReachOfWall(behind, Values.WallJumpReach) ? behind
-            : IsWithinReachOfWall(Facing, Values.WallJumpReach) ? Facing
-            : null;
-    }
-
-    /// <summary>
-    /// What the jump pressed in the air asks of a player who is jumping, falling or jumping off a wall, plainly: with a
-    /// wall within reach and the player able to jump off walls, they turn their back to it and jump off it
-    /// (<see cref="WallJumpingState"/>); otherwise, with a jump in the air left to them, they jump again where they are
-    /// (<see cref="JumpingState.InAir"/>). Null where it asks neither, and the state is asked itself. A jump still
-    /// gathering itself on the ground is not in the air.
-    /// </summary>
-    /// <param name="current">The state the player is in.</param>
-    /// <returns>The state asked for; null for none.</returns>
-    protected virtual PlayerState? AirMoveAsked(PlayerState current)
-    {
-        // Only the ground gives the jumps in the air back: a turn, a throw or a launch in the air does not (#5676).
-        if (IsOnGround || current is JumpingState { IsGathering: true })
-        {
-            _airJumpsMade = 0;
-            return null;
-        }
-
-        if (current is not (JumpingState or FallingState or WallJumpingState))
-            return null;
-
-        if (IsInputLockedFromState || !JumpPressed)
-            return null;
-
-        // Just off a floor they walked off, the jump is the ground's still, before a wall's or one in the air.
-        if (current is FallingState && _ledgeGrace.IsRunning)
-        {
-            (_ledgeGrace, _jumpPressKept) = (Countdown.Over, Countdown.Over);
-            return JumpingState.Of(this);
-        }
-
-        if (MayWallJump && WallToJumpFrom() is { } wall)
-        {
-            Facing = wall.Opposite();
-            _jumpPressKept = Countdown.Over;
-            return WallJumpingState.Of(this);
-        }
-
-        if (AirJumpsLeft <= 0)
-            return null;
-        _airJumpsMade++;
-        _jumpPressKept = Countdown.Over;
-        return JumpingState.Of(this, keepsSpeed: true, launchesInAir: true);
-    }
 
     /// <summary>
     /// Called as the player, having moved with nothing ended, interrupting or met, is about to be in
@@ -2124,189 +1763,6 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
         States.ChangeTo(state);
     }
 
-    /// <summary>The throw carrying the player, while a hit has thrown them; null otherwise.</summary>
-    public virtual Throw? Thrown { get; private set; }
-
-    /// <summary>
-    /// Throws the player by a blast of their own at <paramref name="blast"/>, plainly: where their values give such a
-    /// throw a length (<see cref="PlayerValues.OwnBlastThrowUpdates"/>) and nothing throws them already, they are
-    /// knocked back away from it for that long, unhurt; one right over it is thrown the way behind them.
-    /// </summary>
-    /// <param name="blast">Where the blast is, in the room.</param>
-    /// <returns>Whether a throw was asked for.</returns>
-    public virtual bool BeThrownByOwnBlast(PixelPosition blast)
-    {
-        if (Values.OwnBlastThrowUpdates is not { } updates || updates <= 0 || Thrown is not null)
-            return false;
-        int away = Position.X.Whole - blast.X.Whole;
-        Interrupt(KnockedBackState.Of(this, away > 0 ? Facing.Right : away < 0 ? Facing.Left : Facing.Opposite(), updates));
-        return true;
-    }
-
-    /// <summary>The grip that holds the player until they break free or it lets them go; none when nothing grips them.</summary>
-    public virtual Grip? Grip { get; private set; }
-
-    /// <summary>Seizes the player in <paramref name="grip"/>: they are held (<see cref="SeizedIn"/>), once the game's player has been told (<see cref="OnSeized"/>).</summary>
-    /// <param name="grip">The grip, which says how many struggles free them.</param>
-    public virtual void Seize(Grip grip)
-    {
-        ArgumentNullException.ThrowIfNull(grip);
-        Grip = grip;
-        OnSeized(grip);
-        ChangeState(SeizedIn(grip));
-    }
-
-    /// <summary>Called as a grip takes hold of the player, before they are put in the state they are held in.</summary>
-    /// <param name="grip">The grip.</param>
-    protected virtual void OnSeized(Grip grip)
-    {
-    }
-
-    /// <summary>The state the player is held in by <paramref name="grip"/>: plainly one in which they can do nothing (<see cref="GrippedState"/>).</summary>
-    /// <param name="grip">The grip that has taken hold of them.</param>
-    /// <returns>The state.</returns>
-    protected internal virtual PlayerState SeizedIn(Grip grip) => GrippedState.Of(this);
-
-    /// <summary>What the player's struggles against a grip are counted on, where the game keeps that count itself; null for the grip's own.</summary>
-    protected virtual IStruggleCount? StruggleCount => null;
-
-    /// <summary>
-    /// Lets the player go from <paramref name="grip"/>, by their struggle or by what held them: they stand, on the
-    /// ground or not, aiming ahead, with no speed of their own across and at rest up and down, whatever they were
-    /// doing in it. A dash's speed is left them. A grip that no longer holds them lets nothing go.
-    /// </summary>
-    /// <param name="grip">The grip that lets go or was broken.</param>
-    public virtual void LetGoOf(Grip grip)
-    {
-        ArgumentNullException.ThrowIfNull(grip);
-        if (!ReferenceEquals(Grip, grip))
-            return;
-        Grip = null;
-        ChangeState(StandingState.Of(this));
-        Aim = Aim.Forward;
-        Velocity = Velocity.WithX(Pixels.Zero);
-        Drift();
-    }
-
-    /// <summary>Tries the player's struggle against the grip that holds them, once they have moved on an update, whatever they do in it: free, they stand.</summary>
-    protected virtual void StruggleInGrip()
-    {
-        if (Grip is { } grip && grip.Struggle(Input, StruggleCount))
-            LetGoOf(grip);
-    }
-
-    /// <summary>
-    /// What of a game's moves the player in place of the state they are in (<see cref="IMovesInStead"/>), while the game
-    /// has it do so; null otherwise. A throw moves them ahead of it. Being put into a state from outside
-    /// (<see cref="ChangeState"/>) ends it, as it ends a throw.
-    /// </summary>
-    public virtual IMovesInStead? MovedInsteadBy { get; set; }
-
-    /// <summary>
-    /// Begins a throw: from now it moves the player in place of the state they are in, and they rise by the medium's
-    /// knockback speed. The state they are in and the game's player are told.
-    /// </summary>
-    /// <param name="thrown">The throw, its way and its time set.</param>
-    internal virtual void BeThrown(Throw thrown)
-    {
-        ArgumentNullException.ThrowIfNull(thrown);
-        Thrown = thrown;
-        Rise(Medium.KnockbackUpSpeed);
-        State.OnThrown(this);
-        OnThrown();
-    }
-
-    /// <summary>Ends the throw carrying the player, if one is.</summary>
-    public virtual void EndThrow() => Thrown = null;
-
-    /// <summary>
-    /// Whether the throw that carried the player ran out of time on this update: it moved them, and is over. A game
-    /// whose player takes up something on that very update that a knockback's end bears on asks it here.
-    /// </summary>
-    public virtual bool ThrowRanOut { get; private set; }
-
-    /// <summary>
-    /// Ends the throw carrying the player because its time is up, which gives their input back to their state
-    /// (<see cref="UnlockInputToState"/>).
-    /// </summary>
-    internal virtual void EndThrowRunOut()
-    {
-        (Thrown, ThrowRanOut) = (null, true);
-        UnlockInputToState();
-    }
-
-    /// <summary>Lets a throw that was carrying the player go on carrying them, as it stands, into the state they have just been put in.</summary>
-    /// <param name="thrown">The throw, with the time it has left; nothing is told of it and the rise it gave is left alone.</param>
-    internal virtual void GoOnThrown(Throw thrown) => Thrown = thrown;
-
-    /// <summary>Called as a throw takes the player. A game whose player does something of its own as a knockback begins does it here.</summary>
-    protected virtual void OnThrown()
-    {
-    }
-
-    /// <summary>Knocks the player back, away from <paramref name="from"/>, once they have next moved.</summary>
-    /// <param name="from">The side what struck them is on.</param>
-    public virtual void KnockBack(Facing from) => Interrupt(KnockedBackState.Of(this, from.Opposite()));
-
-    /// <summary>
-    /// Knocks the player back, away from <paramref name="from"/>, for <paramref name="updates"/> updates, once they have
-    /// next moved. A throw already carrying them is renewed with this one's way and time at once, whatever they are
-    /// doing: a knockback asked for outright renews the one under way. Its time is counted as a
-    /// fresh one's is, from after their next movement: that movement is a carry of the renewed throw, so the throw is
-    /// given an update more for it. A knockback the player still carries with no throw is renewed as the game says
-    /// (<see cref="RenewsKnockbackCarried"/>), and none is begun.
-    /// </summary>
-    /// <param name="from">The side what struck them is on.</param>
-    /// <param name="updates">How long the throw lasts, in place of what knockbacks usually last.</param>
-    [ModName("knock_back_for")]
-    public virtual void KnockBack(Facing from, int updates)
-    {
-        if (Thrown is { } under)
-            under.Renew(from.Opposite(), updates + 1);
-        else if (!RenewsKnockbackCarried(updates))
-            Interrupt(KnockedBackState.Of(this, from.Opposite(), updates));
-    }
-
-    /// <summary>
-    /// Renews, for <paramref name="updates"/> updates, a knockback the player is still in though no throw carries them,
-    /// one whose movement went back to their pose before its time ran out, and says whether there was one. A
-    /// knockback asked for meanwhile begins none of its own.
-    /// </summary>
-    /// <param name="updates">How long the knockback lasts from now.</param>
-    /// <returns>Whether there was one, and it was renewed.</returns>
-    /// <remarks>Plainly there is none: a knockback's movement is always its throw's.</remarks>
-    protected virtual bool RenewsKnockbackCarried(int updates) => false;
-
-    /// <summary>
-    /// Whether a knockback is waiting to begin (<see cref="KnockBack(Facing)"/>): what a game's player would ask of
-    /// their own on the same update, a knockback outranks, as bombs may not throw the player as one begins.
-    /// </summary>
-    public virtual bool KnockbackWaits => _interruption is KnockedBackState;
-
-    /// <summary>
-    /// Cuts a knockback short: one still waiting to begin is called off, and a throw carrying the player is left no
-    /// more than <paramref name="updates"/> of their movements still to come.
-    /// </summary>
-    /// <param name="updates">The most movements the throw may still make; one with fewer left keeps those.</param>
-    public virtual void EndKnockbackWithin(int updates)
-    {
-        if (_interruption is KnockedBackState)
-            _interruption = null;
-        Thrown?.EndWithin(updates);
-    }
-
-    /// <summary>The state a runner is in once a wall has stopped them, which the game names.</summary>
-    /// <returns>The state.</returns>
-    /// <remarks>Plainly standing.</remarks>
-    protected internal virtual PlayerState StoppedByWall() => StandingState.Of(this);
-
-    /// <summary>
-    /// Whether the player moved through the latest update as one who has run into a wall: the game says, by the state
-    /// it has for it. What is used by being run against asks this.
-    /// </summary>
-    /// <remarks>Plainly one who moved as a runner.</remarks>
-    public virtual bool MovedAgainstWall => MovedAs is RunningState;
-
     /// <summary>Takes hold of the player: they stay where they are put until released.</summary>
     public virtual void Hold() => ChangeState(HeldState.Of(this, State is HeldState held ? held.Was : State));
 
@@ -2327,85 +1783,6 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
             if (hit.Carries(new HitKind(kind)))
                 Conditions.Begin(condition.Condition, condition.Updates);
         }
-    }
-
-    /// <summary>The holds that have the player now, in the order they took them (<see cref="Components.Hold"/>).</summary>
-    private readonly List<Hold> _heldBy = [];
-
-    /// <summary>How many holds have the player now.</summary>
-    public virtual int HoldsOnThem => _heldBy.Count;
-
-    /// <summary>Notes that <paramref name="hold"/> has taken the player.</summary>
-    /// <param name="hold">The hold, which has just begun.</param>
-    internal virtual void NoteHeldBy(Hold hold) => _heldBy.Add(hold);
-
-    /// <summary>Notes that <paramref name="hold"/> has let the player go. Returns whether another hold still has them.</summary>
-    /// <param name="hold">The hold, which holds them no longer.</param>
-    /// <returns>True while a hold other than that one has them.</returns>
-    internal virtual bool NoteLetGoBy(Hold hold)
-    {
-        _heldBy.Remove(hold);
-        return _heldBy.Count > 0;
-    }
-
-    /// <summary>
-    /// Whether the player's struggles count against <paramref name="hold"/> now: it is the first of the holds on them
-    /// that can be struggled out of. They struggle against one hold at a time.
-    /// </summary>
-    /// <param name="hold">One of the holds on them.</param>
-    /// <returns>True for the hold their struggles are counted by.</returns>
-    internal virtual bool StrugglesAgainst(Hold hold)
-    {
-        foreach (Hold held in _heldBy)
-        {
-            if (held.StrugglesToBreak > 0)
-                return ReferenceEquals(held, hold);
-        }
-
-        return false;
-    }
-
-    /// <summary>Has every hold on the player let them go, as the room they were taken in is left.</summary>
-    protected internal virtual void BeLetGoByAll()
-    {
-        foreach (Hold hold in _heldBy.ToArray())
-            hold.LetGo();
-        foreach (Tether tether in _tiedBy.ToArray())
-            tether.End();
-    }
-
-    /// <summary>
-    /// Takes hold of the player as they are: what they were doing is kept beneath the hold, neither left nor played,
-    /// with the speed they had, and letting go (<see cref="Release"/>) has them go on in it as though nothing had
-    /// happened. A player already held stays held as they are.
-    /// </summary>
-    /// <param name="shownStill">Whether they are shown still while held (<see cref="HeldState.ShownStill"/>).</param>
-    public virtual void HoldAsTheyAre(bool shownStill)
-    {
-        if (State is HeldState)
-            return;
-        _interruption = null;
-        States.Cover(HeldState.Of(this, State, keepsSpeed: true, shownStill));
-    }
-
-    /// <summary>
-    /// Puts the player in <paramref name="over"/> on top of what they are doing, which is kept as it is beneath it,
-    /// neither left nor played, as a hold that keeps them as they are does (<see cref="HoldAsTheyAre"/>): for a state
-    /// of a game's that stops the player where they are and has them go on from there. <see cref="Release"/> takes it
-    /// away again. A player whose state already keeps another beneath it is simply put in the state given.
-    /// </summary>
-    /// <param name="over">The covering state; laid over what they do, it is entered with no form fitted for it.</param>
-    public virtual void CoverWith(PlayerState over)
-    {
-        ArgumentNullException.ThrowIfNull(over);
-        if (States.Covers)
-        {
-            ChangeState(over);
-            return;
-        }
-
-        _interruption = null;
-        States.Cover(over);
     }
 
     /// <summary>Holds the player at a station until released.</summary>
@@ -2459,503 +1836,6 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
         if (Form == Crawling)
             return CrawlingState.Of(this);
         return IsOnGround ? StandingState.Of(this) : FallingState.Of(this);
-    }
-
-    /// <summary>Starts the player dying. Play hands over to the game's death on the update the room settles it (<see cref="Core.GameDefinition.CreateDeathMode"/>).</summary>
-    public virtual void Die()
-    {
-        if (State is DyingState)
-            return;
-        PlayerState from = State;
-        Conditions.EndAll();
-        OnDying(from);
-
-        // A state whose movement goes on is kept beneath the death, not left, and goes on moving the player; any
-        // other is left, a throw that was carrying them going on.
-        if (Thrown is null && from is not HeldState && from.MovesOnWhileDying)
-            States.Cover(DyingState.Of(this, null, from));
-        else
-            ChangeState(DyingState.Of(this, Thrown));
-    }
-
-    /// <summary>
-    /// Called as the player begins to die, still in <paramref name="from"/>, the state they were in. A game whose
-    /// player keeps something of what they were doing through their death notes it here.
-    /// </summary>
-    /// <param name="from">The state they are in as their energy is found gone.</param>
-    protected virtual void OnDying(PlayerState from)
-    {
-    }
-
-    /// <summary>Whether a hit of <paramref name="side"/> is the player's to take.</summary>
-    /// <param name="side">Whose hit it is.</param>
-    /// <returns>Whether it is: any but the player's own.</returns>
-    public virtual bool IsHitBy(HitSide side) => side != HitSide.Player;
-
-    /// <summary>
-    /// The update a hit last hurt the player on. Energy lost any other way (a room's heat, a drain, a move that costs
-    /// it) leaves it, so what shows a hit (the visor's shake, the energy readout's flash) shows hits alone.
-    /// </summary>
-    public virtual long HurtAt { get; private set; } = long.MinValue / 2;
-
-    /// <summary>A hit has reached the player, who is hurt by it and knocked back unless something of theirs keeps it off.</summary>
-    /// <param name="hit">The hit.</param>
-    /// <param name="part">What of the player it reached.</param>
-    /// <returns>What came of it.</returns>
-    public virtual HitResult TakeHit(Hit hit, Collider part)
-    {
-        if (IsDying || ShrugsOff(hit))
-            return HitResult.Ignored;
-
-        // What the enemies have launched does not meet a body that is an attack at all: a hit a shot delivers
-        // (one with a place of its own) lands on nothing, and the body's attack reaches neither the shot nor whoever
-        // launched it.
-        if (hit.At is not null && _bodyPowers.Any(power => power.IsActive))
-            return HitResult.Ignored;
-
-        // A body that is an attack strikes whatever touches it, whether or not hits land on the player just now: this
-        // is where an enemy is struck by it.
-        if (hit.Carries(HitKind.Contact) && hit.Source is IHittable toucher && BodyPowerStops(toucher))
-            return HitResult.Ignored;
-        if (!AcceptsHit(hit))
-            return HitResult.Ignored;
-        // A hit that takes the last of the player's energy is a hit like any other: what follows from having none is
-        // settled once, as the update ends (SettleEmptyEnergy).
-        Inventory.Lose(Inventory.Energy, DamageFrom(hit));
-        _invincible = Countdown.Of(Values.InvincibleUpdates);
-        HurtAt = Room.Clock.Updates;
-        TakeConditionsOf(hit);
-        OnHurt(hit, SideOf(hit));
-        if (Room.AnswersMoments)
-            Room.Happens(RoomMoments.PlayerHurt, hit.SourceName);
-        return HitResult.Hurt;
-    }
-
-    /// <summary>
-    /// Called on each update that any of the player's own shots meets them (<see cref="Projectile.TurnOnLauncher"/>),
-    /// once the player's shots have moved and before the enemies act. The first of them that lies on the player's
-    /// hurtbox lands as a hit from where it is, and is gone on its next update with nothing left behind; no more than
-    /// one lands on an update.
-    /// </summary>
-    /// <param name="shots">The shots that meet the player this update, in the room's order.</param>
-    protected internal virtual void MeetOwnShots(IReadOnlyList<Projectile> shots)
-    {
-        ArgumentNullException.ThrowIfNull(shots);
-        if (OwnShotOn(shots) is not { } shot)
-            return;
-        shot.GoLeavingNothing();
-        TakeHit(shot.Hit with { At = shot.Position }, Hurtbox);
-    }
-
-    /// <summary>The first of <paramref name="shots"/> whose area lies on the player's hurtbox, by whole pixels; none where none does.</summary>
-    /// <param name="shots">Shots of the player's own that meet them.</param>
-    /// <returns>The shot; null for none.</returns>
-    protected virtual Projectile? OwnShotOn(IReadOnlyList<Projectile> shots)
-    {
-        ArgumentNullException.ThrowIfNull(shots);
-        PixelRect body = Hurtbox.RoomRect;
-        return shots.FirstOrDefault(shot => shot.Area.Overlaps(body));
-    }
-
-    /// <summary>
-    /// The side a hit comes from, which the player is knocked away from. A hit that says where it is, as a shot's
-    /// does, comes from the side of that place, by whole pixels, one level with the player's own counting as from
-    /// their left; one that does not comes from behind the way it was travelling; and one with neither, as a spike's,
-    /// from the side the player's pose is on (<see cref="PoseFacing"/>).
-    /// </summary>
-    /// <param name="hit">The hit that landed.</param>
-    /// <returns>The side.</returns>
-    protected virtual Facing SideOf(Hit hit)
-    {
-        if (hit.At is { } at)
-            return Position.X.Whole >= at.X.Whole ? Facing.Left : Facing.Right;
-        return hit.Direction.X.IsZero ? PoseFacing : hit.Direction.X.IsNegative ? Facing.Right : Facing.Left;
-    }
-
-    /// <summary>
-    /// The side the player's pose is on, as the game has its poses: the way the player faces, but in a pose that
-    /// looks one way and goes the other, the way it goes. A hit that says neither where it is nor which way it goes
-    /// comes from that side, and others that ask which way the player faces may ask it.
-    /// </summary>
-    /// <remarks>Plainly the way the player faces.</remarks>
-    public virtual Facing PoseFacing => Facing;
-
-    /// <summary>
-    /// Takes a hit's energy from the player and nothing more: they are not knocked back and not made invincible. For
-    /// something that feeds on the player while it clings to them.
-    /// </summary>
-    /// <param name="hit">The hit, whose damage the player's equipment lessens as any hit's; it lands though they are invincible.</param>
-    public virtual void Sap(Hit hit)
-    {
-        if (IsDying)
-            return;
-        Inventory.Lose(Inventory.Energy, DamageFrom(hit));
-    }
-
-    /// <summary>
-    /// Settles what follows from the player having no energy left. The room asks once in each update, when its
-    /// sequences have played: until then a player whose energy is gone plays the update on like any other, is hit
-    /// again, and may be given energy back. With none left they are saved if what they are saves them
-    /// (<see cref="SurvivesEmptyEnergy"/>), and otherwise die, unless <paramref name="mayDie"/> is false, as when the
-    /// update has also taken them into an exit: then they go on with none, to be asked again on a later update.
-    /// </summary>
-    /// <param name="mayDie">Whether the player may begin to die on this update.</param>
-    /// <param name="mayBeSaved">Whether what the player is may save them on this update.</param>
-    /// <returns>What was settled.</returns>
-    internal virtual EmptyEnergy SettleEmptyEnergy(bool mayDie, bool mayBeSaved = true)
-    {
-        if (IsDying || Inventory.Amount(Inventory.Energy) > 0)
-            return EmptyEnergy.NotGone;
-        if (mayBeSaved && SurvivesEmptyEnergy())
-            return EmptyEnergy.Saved;
-        if (!mayDie)
-            return EmptyEnergy.Withheld;
-        Die();
-        return EmptyEnergy.Dying;
-    }
-
-    /// <summary>The energy <paramref name="hit"/> would take from the player as they are equipped now.</summary>
-    /// <param name="hit">The hit asked about, which is not delivered.</param>
-    /// <returns>How much energy.</returns>
-    public virtual int EnergyLostTo(Hit hit) => DamageFrom(hit);
-
-    /// <summary>
-    /// Whether the enemies' shots are tried against the player on this update. The room asks once, when all the
-    /// shots have moved and its objects have played, before any is tried; none is, once the player is dead or dying.
-    /// A game with times at which no shot can reach the player says so here.
-    /// </summary>
-    /// <returns>Whether they are.</returns>
-    protected internal virtual bool BeginEnemyShots() => !IsDying;
-
-    /// <summary>Called when the enemies' shots have all been tried against the player on this update.</summary>
-    protected internal virtual void EndEnemyShots()
-    {
-    }
-
-    /// <summary>
-    /// Whether a hit is shrugged off because the player was hurt a moment ago. It is while they are invincible,
-    /// unless the game says otherwise.
-    /// </summary>
-    /// <param name="hit">The hit about to land.</param>
-    /// <returns>Whether it is.</returns>
-    protected virtual bool ShrugsOff(Hit hit) => IsInvincible;
-
-    /// <summary>Whether a hit can land on the player at the moment: plainly, in any state but one in which they cannot be touched (<see cref="IUntouchable"/>).</summary>
-    /// <param name="hit">The hit about to land, which no active body power has met.</param>
-    /// <returns>Whether it can.</returns>
-    protected virtual bool AcceptsHit(Hit hit) => State is not IUntouchable;
-
-    /// <summary>The energy a hit takes from the player, which the game says: its equipment may lessen a hit.</summary>
-    /// <param name="hit">The hit.</param>
-    /// <returns>How much energy.</returns>
-    /// <remarks>Plainly the damage the hit says, as the game's difficulty scales it, divided by the player's armour (<see cref="ArmourDivisor"/>).</remarks>
-    protected virtual int DamageFrom(Hit hit) =>
-        (Room.Definition.DifficultyOf(Room.Session) is { } difficulty ? difficulty.Taken(hit.Damage) : hit.Damage) / ArmourDivisor;
-
-    /// <summary>
-    /// What the player's armour divides damage by: that of the first of their armours whose ability they have
-    /// (<see cref="PlayerValues.Armours"/>), and 1 with none.
-    /// </summary>
-    public virtual int ArmourDivisor => Values.Armours?.FirstOrDefault(armour => Inventory.Can(armour.Ability))?.DividesBy ?? 1;
-
-    /// <summary>Whether the player is low on energy: at or below what their values say (<see cref="PlayerValues.LowEnergy"/>).</summary>
-    public virtual bool IsLowOnEnergy => Inventory.Amount(Inventory.Energy) <= Values.LowEnergy;
-
-    /// <summary>Whether the player was low on energy, and not dying, as it was last looked at (<see cref="NoteLowEnergy"/>).</summary>
-    private bool _warnedOfLowEnergy;
-
-    /// <summary>
-    /// Looks at whether the player is low on energy, once an update, and tells of it as that begins and as it ends
-    /// (<see cref="OnLowEnergyChanged"/>). One who is dying is not low.
-    /// </summary>
-    protected virtual void NoteLowEnergy()
-    {
-        bool low = IsLowOnEnergy && State is not DyingState;
-        if (low == _warnedOfLowEnergy)
-            return;
-        _warnedOfLowEnergy = low;
-        OnLowEnergyChanged(low);
-    }
-
-    /// <summary>Forgets that the player was low on energy: one who still is, is told of it again as it is next looked at.</summary>
-    protected virtual void ForgetLowEnergy() => _warnedOfLowEnergy = false;
-
-    /// <summary>Called as the player's energy falls low, and as it recovers: a game that warns of it starts and stops its warning here.</summary>
-    /// <param name="low">Whether it is low now.</param>
-    protected virtual void OnLowEnergyChanged(bool low)
-    {
-    }
-
-    /// <summary>
-    /// Called when the player's energy has run out, before they die. A game that has something to fall back on, such
-    /// as a reserve, uses it here and returns true.
-    /// </summary>
-    /// <returns>Whether they live on.</returns>
-    /// <remarks>Plainly, what is left of the player's reserve (<see cref="PlayerValues.ReserveAmount"/>) is poured into their energy at once.</remarks>
-    protected virtual bool SurvivesEmptyEnergy()
-    {
-        if (Values.ReserveAmount is not { Length: > 0 } reserve || Inventory.Amount(reserve) <= 0)
-            return false;
-        Inventory.Lose(reserve, Inventory.Add(Inventory.Energy, Inventory.Amount(reserve)));
-        return true;
-    }
-
-    /// <summary>
-    /// Called when a hit has hurt the player without killing them: whether it knocks them back, and for how long it
-    /// leaves them safe if not the usual, is the game's to say.
-    /// </summary>
-    /// <param name="hit">The hit.</param>
-    /// <param name="from">The side the hit came from.</param>
-    /// <remarks>Plainly a hurt knocks the player back while they are in control.</remarks>
-    protected virtual void OnHurt(Hit hit, Facing from)
-    {
-        if (State.InControl)
-            KnockBack(from);
-    }
-
-    /// <summary>Makes the player unable to be hurt for <paramref name="updates"/> updates, as after a hit.</summary>
-    /// <param name="updates">For how many updates, sixty to a second; 0 ends it.</param>
-    public virtual void BeInvincibleFor(int updates) => _invincible = Countdown.Of(updates);
-
-    /// <summary>
-    /// Gives the player, asked as an update begins (<see cref="PlayerState.AsUpdateBegins"/>), one update more of being
-    /// unable to be hurt, added after the update's count: what is left of it stays as it was over the update, and one
-    /// already over runs for that update alone, since the count is raised by one before an update's end takes one off.
-    /// </summary>
-    public virtual void HoldInvincibleAnUpdate() => _invincibleHeld = true;
-
-    /// <summary>The form named <paramref name="form"/> when the player has one of that name, and otherwise the upright form.</summary>
-    /// <param name="form">The form's name, as <see cref="Jumping"/>.</param>
-    /// <returns>The form's name.</returns>
-    public virtual string FormOr(string form) => HasForm(form) ? form : Standing;
-
-    /// <summary>
-    /// Changes the body's form, if the new form fits (<see cref="FitForm"/>), and returns whether the player is in
-    /// it. For a change in the midst of a state; the form a state is entered in is the state's to name
-    /// (<see cref="PlayerState.EntersIn"/>).
-    /// </summary>
-    /// <param name="form">The form's name; the one they are in is answered yes at once.</param>
-    /// <param name="aroundMiddle">Whether the body keeps its middle where it can, on the ground as in the air.</param>
-    /// <param name="atOnce">Whether the body has the form's shape from this moment, and not from the player's next update.</param>
-    /// <returns>Whether they are in it.</returns>
-    public virtual bool TrySetForm(string form, bool aroundMiddle = false, bool atOnce = false)
-    {
-        if (form == Form)
-            return true;
-
-        // A fitting that answers with another form is taken only where a state is being entered (Admit): here, in
-        // the midst of a state, the player stays as they are. One that answers with the form they are already in leaves
-        // them in it, where the fitting left them, as one that answers with none does.
-        FormFit fit = FitForm(form, aroundMiddle);
-        if (fit.Form is not null && fit.Form != form && fit.Form != Form)
-            return false;
-        if (TakeFit(fit) != form)
-            return false;
-
-        // A form asked for at once has its body from this moment, for whatever of the update is left to meet.
-        if (atOnce)
-            PublishForm();
-        return true;
-    }
-
-    /// <summary>
-    /// Changes the body's form within a state, as <see cref="TrySetForm"/> does, but where the fitting answers with
-    /// another form than the one asked for and the one they have, takes that answer, as entering a state does
-    /// (<see cref="Admit"/>), and returns the state of that form for the player to go on into, plainly aimed; null
-    /// otherwise, the form taken or not.
-    /// </summary>
-    /// <param name="form">The form's name.</param>
-    /// <param name="aroundMiddle">Whether the body keeps its middle where it can, on the ground as in the air.</param>
-    /// <returns>The state to go on into; null for none.</returns>
-    public virtual PlayerState? TakeFormOrItsAnswer(string form, bool aroundMiddle = false)
-    {
-        if (form == Form)
-            return null;
-        FormFit fit = FitForm(form, aroundMiddle);
-        if (fit.Form is { } answer && answer != form && answer != Form)
-        {
-            TakeFit(fit);
-            Aim = Aim.Forward;
-            return StateFor(answer);
-        }
-
-        TakeFit(fit);
-        return null;
-    }
-
-    /// <summary>
-    /// Takes <paramref name="form"/> where the player is, with no room felt for it, as a pose set outright: the middle
-    /// of the body stays where it is, or, with <paramref name="feetKept"/>, the foot of
-    /// the body does and the middle moves by the difference of the two heights. A change of form is no move of the
-    /// player's: with the feet kept, the view takes them to have stood as much higher or lower. For a change in the
-    /// midst of a state, or one made just before a state is entered whose form it then already is, so that the state
-    /// fits nothing (<see cref="PlayerState.EntersIn"/>). With <paramref name="atOnce"/> the body is the new form's
-    /// from this moment.
-    /// </summary>
-    /// <param name="form">The form's name; the one they are in changes nothing.</param>
-    /// <param name="feetKept">Whether the feet stay where they are; otherwise the middle does.</param>
-    /// <param name="atOnce">Whether the body has the form's shape from this moment, and not from the player's next update.</param>
-    public virtual void TakeFormOutright(string form, bool feetKept = false, bool atOnce = false)
-    {
-        if (form == Form)
-            return;
-        if (feetKept)
-        {
-            int lift = HalfHeightOf(Form) - HalfHeightOf(form);
-            Room.Camera.ShiftWherePlayerStoodDown(lift);
-            Position = new PixelPosition(Position.X, Position.Y + Pixels.FromWhole(lift));
-        }
-
-        ApplyForm(form);
-        if (atOnce)
-            PublishForm();
-    }
-
-    /// <summary>Whether the body could take <paramref name="form"/> where it is, as <see cref="TrySetForm"/> would place it.</summary>
-    /// <param name="form">The form's name.</param>
-    /// <param name="aroundMiddle">Whether it would be fitted about the middle, on the ground as in the air.</param>
-    /// <returns>Whether it could.</returns>
-    public virtual bool CanTakeForm(string form, bool aroundMiddle = false) => FormAnsweredFor(form, aroundMiddle) == form;
-
-    /// <summary>
-    /// The form the fitting answers with when <paramref name="form"/> is asked for where the body is, changing
-    /// nothing: the form itself where it fits, another where the game's fitting puts the player in one in its place,
-    /// and null where they would stay as they are. A question meets nothing: what its tries reached and were stopped
-    /// by is no part of what the body met on this update.
-    /// </summary>
-    /// <param name="form">The form's name.</param>
-    /// <param name="aroundMiddle">Whether it would be fitted about the middle, on the ground as in the air.</param>
-    /// <returns>The form's name; null where they would stay as they are.</returns>
-    public virtual string? FormAnsweredFor(string form, bool aroundMiddle = false)
-    {
-        if (form == Form)
-            return form;
-        (int reached, int met) = (_reached.Count, _met.Count);
-        string? answered = FitForm(form, aroundMiddle).Form;
-        _reached.RemoveRange(reached, _reached.Count - reached);
-        _met.RemoveRange(met, _met.Count - met);
-        return answered;
-    }
-
-    /// <summary>
-    /// Fits <paramref name="form"/> to the body where it is, changing nothing: the form taken, where that leaves the
-    /// player, and whether the view takes them to have stood there. The engine's own fitting takes the first place
-    /// the form fits: on the ground with the feet where they are; in the air, or when <paramref name="aroundMiddle"/>
-    /// is asked for, with the middle of the body where it is, or failing that the feet, or failing that the head;
-    /// and with no such place the player stays as they are. A game whose player fits its forms another way, or is put
-    /// in another form when one does not fit, fits them here.
-    /// </summary>
-    /// <param name="form">The form asked for, another than the one the player is in.</param>
-    /// <param name="aroundMiddle">Whether the body keeps its middle where it can, on the ground as in the air.</param>
-    /// <returns>How the form fits.</returns>
-    protected virtual FormFit FitForm(string form, bool aroundMiddle) =>
-        PlaceInForm(form, aroundMiddle) is { } place
-            ? new FormFit(form, place, place.Y.Whole != Position.Y.Whole)
-            : new FormFit(null, Position, false);
-
-    /// <summary>Puts the player where a fitting leaves them, in the form it gives, and returns that form: null when they stay in the form they have.</summary>
-    /// <param name="fit">What <see cref="FitForm"/> came to; the player goes to its place even where it gives no form.</param>
-    /// <returns>The form's name; null when they stay in the form they have.</returns>
-    protected virtual string? TakeFit(FormFit fit)
-    {
-        // A change of form that moves the middle of the body is not a move of the player's, and it comes once the
-        // update's movement is made, whether or not the input asked for the state it is made for: the view takes
-        // them to have stood where the change leaves them, and follows nothing of this update's way down.
-        if (fit.StoodThere)
-            Room.Camera.TakePlayerToHaveStoodAtY(fit.Place.Y.Whole);
-        Position = fit.Place;
-        if (fit.Form is { } taken)
-            ApplyForm(taken);
-        return fit.Form;
-    }
-
-    /// <summary>
-    /// The state the player enters when <paramref name="asked"/> is asked for (<see cref="PlayerState.EntersIn"/>).
-    /// A state that names the form it is entered in has that form fitted first: fitted, it is entered; not fitted,
-    /// the player stays in the state they are in; answered with another form, the player is in the state that goes
-    /// with that form, or stays in the one they are in when it is of that kind already. A form asked for unfitted
-    /// (<see cref="FormAsked.Unfitted"/>) is taken where they are and the state entered.
-    /// </summary>
-    /// <param name="asked">The state asked for, whoever asks it.</param>
-    /// <returns>The state to enter; the one the player is in where they stay.</returns>
-    protected virtual State<Player> Admit(State<Player> asked)
-    {
-        // A knockback that arrives while a throw is under way does not begin again: the throw takes its way and its
-        // time and goes on as it was, and the player stays in the state they are in.
-        if (asked is KnockedBackState renewing && Thrown is { } under)
-        {
-            renewing.Renew(this, under);
-            return States.Current;
-        }
-
-        // The low form is not knocked back into a state of the knockback's: it is thrown as it is, in its own state,
-        // which goes on being asked its input while the throw moves it.
-        if (asked is KnockedBackState knockback && Form == Crawling)
-        {
-            BeThrown(knockback.ThrowOfLowForm(this));
-            return State is CrawlingState ? States.Current : StateFor(Crawling);
-        }
-
-        if (asked is not PlayerState state || state.EntersIn(this) is not { } wants || wants.Form == Form)
-            return asked;
-        if (wants.Unfitted)
-        {
-            ApplyForm(wants.Form);
-            if (wants.AtOnce)
-                PublishForm();
-            return asked;
-        }
-
-        int metBefore = _met.Count;
-        string? taken = TakeFit(FitForm(wants.Form, wants.AroundMiddle));
-        TakeHitOfBlocksFittedAgainst(metBefore);
-        if (taken == wants.Form)
-        {
-            // A form asked for at once has its body from this moment, as one set at once within a state has.
-            if (wants.AtOnce)
-                PublishForm();
-            return asked;
-        }
-
-        // Not entered, a state that waits when its form does not fit goes on waiting to interrupt.
-        if (state.WaitsWhenItDoesNotFit)
-            _interruption = state;
-
-        if (taken is null)
-            return States.Current;
-        PlayerState instead = StateFor(taken);
-        if (States.Current.GetType() != instead.GetType())
-            return instead;
-
-        // Staying in the state of the form the fitting answered with, they are in it plainly: their aim is level, as
-        // a crouch taken in place of a taller form is the plain crouch.
-        Aim = Aim.Forward;
-        return States.Current;
-    }
-
-    /// <summary>The state that goes with a form the player was put in when the form a state asked for did not fit.</summary>
-    /// <param name="form">The form they have been put in, by its name.</param>
-    /// <returns>The state.</returns>
-    protected virtual PlayerState StateFor(string form) =>
-        form == Crouching ? CrouchingState.Of(this) : form == Crawling ? CrawlingState.Of(this) : StateAtRest();
-
-    /// <summary>Where the player would be in another form: the first place the form fits, or null when it fits nowhere.</summary>
-    /// <param name="form">The form's name; one no taller than theirs fits wherever they are.</param>
-    /// <param name="aroundMiddle">Whether the middle, the feet and the head are each tried though they stand on the ground.</param>
-    /// <returns>The place; null for none.</returns>
-    protected virtual PixelPosition? PlaceInForm(string form, bool aroundMiddle)
-    {
-        int change = HalfHeightOf(form) - HalfHeight;
-        PixelPosition keepingFeet = Position + PixelOffset.FromWhole(0, -change);
-        PixelPosition keepingHead = Position + PixelOffset.FromWhole(0, change);
-        PixelPosition[] candidates = IsOnGround && !aroundMiddle ? [keepingFeet] : [Position, keepingFeet, keepingHead];
-        foreach (PixelPosition candidate in candidates)
-        {
-            if (change <= 0 || Room.Mover.IsFree(BodyRectFor(form).At(candidate), this, BodyMoves))
-                return candidate;
-        }
-
-        return null;
     }
 
     /// <summary>
@@ -3072,16 +1952,6 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
         Steering = Steering.Steered;
     }
 
-    /// <summary>Adds the dash's speed into the player's own speed, the way that speed already goes, and leaves no dash.</summary>
-    public virtual void FoldDash()
-    {
-        if (DashSpeed.IsZero)
-            return;
-        Pixels speed = Velocity.X.Abs() + DashSpeed;
-        Velocity = Velocity.WithX(Velocity.X.IsZero ? Travel.Toward(speed) : Velocity.X.IsNegative ? -speed : speed);
-        DashSpeed = Pixels.Zero;
-    }
-
     /// <summary>
     /// Turns the player to face the other way. Their dash's speed is added into their own, which goes on carrying
     /// them the old way, reversing, until it is slowed to rest.
@@ -3091,120 +1961,6 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
         FoldDash();
         Facing = Facing.Opposite();
         Steering = Steering.Reversing;
-    }
-
-    /// <summary>
-    /// Builds or keeps the player's dash for one update. While <paramref name="building"/>, which a state says when
-    /// the player is running freely with the dash action held, the dash gains speed up to its cap and becomes
-    /// momentum. Otherwise a dash that became momentum is kept, and one that did not is lost.
-    /// </summary>
-    /// <param name="building">Whether the dash may gain on this update.</param>
-    public virtual void StepDash(bool building)
-    {
-        // A dash that becomes momentum on this update does so before anything else of the step, and what the step does
-        // more (OnDashStepped) goes by it: the boost's count starts afresh before it is read.
-        bool builds = building && Values.DashAction.Length > 0;
-        if (builds && !HasMomentum)
-        {
-            HasMomentum = true;
-            OnMomentumBegan();
-        }
-
-        OnDashStepped();
-        if (!builds)
-        {
-            if (!HasMomentum)
-                DashSpeed = Pixels.Zero;
-            else if (Values.DashEndsWhenLetGo == true && !DashIsHeld)
-                LoseMomentum();
-            return;
-        }
-
-        Pixels cap = DashCapNow;
-        DashSpeed = Readings.IsAtCap(DashSpeed, cap) ? cap : DashSpeed + Pixels.FromNumber(Values.DashAcceleration);
-    }
-
-    /// <summary>Whether the dash action is held; a game may hold it for the player.</summary>
-    public virtual bool DashIsHeld => Values.DashAction.Length > 0 && _input.IsHeld(new GameAction(Values.DashAction));
-
-    /// <summary>
-    /// Leaves the player a dash's speed outright, their momentum as it was: for something of a game's that carries
-    /// them at a speed of its own and, broken off, leaves that speed to carry them on as a dash's does.
-    /// </summary>
-    /// <param name="speed">The dash's speed as a size, in pixels an update; less than nothing is an error.</param>
-    public virtual void BeGivenDash(Pixels speed)
-    {
-        if (speed.IsNegative)
-            throw new ArgumentOutOfRangeException(nameof(speed), speed, "A dash's speed is a size, and the way the player goes gives it its way.");
-        DashSpeed = speed;
-    }
-
-    /// <summary>Ends the player's momentum and their dash with it.</summary>
-    public virtual void LoseMomentum()
-    {
-        DashSpeed = Pixels.Zero;
-        EndMomentum();
-    }
-
-    /// <summary>Ends the player's momentum and their dash with it as a block that takes momentum has them (<see cref="OnMomentumTakenByBlock"/>).</summary>
-    protected virtual void LoseMomentumToBlock()
-    {
-        DashSpeed = Pixels.Zero;
-        bool had = HasMomentum;
-        HasMomentum = false;
-        OnMomentumTakenByBlock(had);
-    }
-
-    /// <summary>
-    /// Called as a block that takes momentum (<see cref="BlockType.StopsMomentum"/>) has the player, whether they had
-    /// momentum or not (<paramref name="hadMomentum"/>): by default as any other loss of momentum. A game whose blocks
-    /// end it by a way of their own, leaving out what its other endings of it do, says so here.
-    /// </summary>
-    /// <param name="hadMomentum">Whether they had momentum.</param>
-    protected virtual void OnMomentumTakenByBlock(bool hadMomentum)
-    {
-        if (hadMomentum)
-            OnMomentumLost();
-    }
-
-    /// <summary>
-    /// How much of <paramref name="own"/>, the player's own speed across, a block that takes momentum
-    /// (<see cref="BlockType.StopsMomentum"/>) leaves them on an update they are in it: plainly none.
-    /// </summary>
-    /// <param name="own">Their own speed across.</param>
-    /// <returns>How much of it they keep.</returns>
-    protected virtual Pixels SpeedKeptWhereMomentumIsTaken(Pixels own) => Pixels.Zero;
-
-    /// <summary>
-    /// Ends the player's momentum and leaves the dash's speed as it is: it still carries them until something that
-    /// keeps a dash only with momentum next looks at it.
-    /// </summary>
-    public virtual void EndMomentum()
-    {
-        if (!HasMomentum)
-            return;
-        HasMomentum = false;
-        OnMomentumLost();
-    }
-
-    /// <summary>
-    /// Called as a state steps the player's dash (<see cref="StepDash"/>), before the step, building or not, and after
-    /// a dash that becomes momentum on this update has begun it: on every update whose movement is one that a dash
-    /// carries on through. A game whose player's dash at full pace
-    /// does something more for as long as they move so says it here.
-    /// </summary>
-    protected virtual void OnDashStepped()
-    {
-    }
-
-    /// <summary>Called as a dash becomes momentum.</summary>
-    protected virtual void OnMomentumBegan()
-    {
-    }
-
-    /// <summary>Called as the player's momentum is lost.</summary>
-    protected virtual void OnMomentumLost()
-    {
     }
 
     /// <summary>Stops the player's movement across, dash and momentum included, and makes them steered.</summary>
@@ -3225,19 +1981,22 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
     }
 
     /// <summary>
-    /// How far the player moves across this update: their speed, and their dash on top of it in the way they are
-    /// going, which at rest is the way they travel.
+    /// The dash as a speed across: its speed in the way the player's own speed goes, which at rest is the way they
+    /// travel; less than nothing leftward. What carries the player another way carries their dash that way.
     /// </summary>
-    public virtual Pixels SpeedAcross
+    public virtual Pixels DashAcross
     {
         get
         {
             if (DashSpeed.IsZero)
-                return Velocity.X;
+                return Pixels.Zero;
             bool leftward = Velocity.X.IsZero ? Travel == Facing.Left : Velocity.X.IsNegative;
-            return Velocity.X + (leftward ? -DashSpeed : DashSpeed);
+            return leftward ? -DashSpeed : DashSpeed;
         }
     }
+
+    /// <summary>How far the player moves across this update: their speed, and their dash on top of it (<see cref="DashAcross"/>).</summary>
+    public virtual Pixels SpeedAcross => Velocity.X + DashAcross;
 
     /// <summary>
     /// Adds the medium's gravity to the player's speed: to a fall, up to the fastest they fall; to a rise, however far
@@ -3494,7 +2253,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
         Pixels distance = InLiquid(Velocity.Y) + TakeBlockPull();
         MoveResult result = MoveDownBy(distance, clearsWay: true);
         if (result.Blocked)
-            Velocity = Velocity.WithY(Pixels.Zero);
+            BeGivenSpeed(Velocity.WithY(Pixels.Zero));
         return result;
     }
 
@@ -3732,48 +2491,6 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
     public virtual void SteerAfresh() => Steering = DashSpeed.IsZero ? Steering.Steered : Steering.Unsteered;
 
     /// <summary>
-    /// Whether the jump counts as pressed this update: pressed since the update before, or still held from a little
-    /// before a landing or the end of a turn on the last update, where the game gives the player that.
-    /// </summary>
-    public virtual bool JumpPressed => _input.WasPressed(GameAction.Jump) || _jumpBuffered;
-
-    /// <summary>Whether a jump held since before this update counts as pressed on it (<see cref="JumpPressed"/>).</summary>
-    public virtual bool JumpIsKept => _jumpBuffered;
-
-    /// <summary>
-    /// Lets a jump already held count as pressed afresh on the next update, if it has not been held too long. Called
-    /// as the player lands on their feet and as a turn ends, on the ground or in the air. A chance taken starts the
-    /// count of how long the jump has been held again, whether or not the press then does anything.
-    /// </summary>
-    public virtual void ArmJumpBuffer() => _jumpBufferArmed = true;
-
-    /// <summary>
-    /// The chance of a held jump counting as pressed afresh: whether it is given for the next update
-    /// (<see cref="ArmJumpBuffer"/>), whether the jump counts so on this one, and whether the jump was held on the update
-    /// before.
-    /// </summary>
-    private bool _jumpBufferArmed, _jumpBuffered, _jumpWasHeld;
-
-    /// <summary>Whether this update's landing gives a jump already held the chance to count as pressed on the next (<see cref="LeaveLandingsJumpUntaken"/>).</summary>
-    private bool _landingArmsJump;
-
-    /// <summary>How many updates running the jump has been held beyond its first; begun again when a chance is taken.</summary>
-    private int _jumpHeldFor;
-
-    /// <summary>Works out, at the start of an update, whether a held jump counts as pressed afresh; the chance is then spent.</summary>
-    protected virtual void TakeJumpBuffer()
-    {
-        // A buffer armed gives the input back to the state, whether or not the jump counts.
-        bool armed = _jumpBufferArmed || _landingArmsJump;
-        if (armed)
-            UnlockInputToState();
-        _jumpBuffered = armed && ((_jumpHeldFor != 0 && _jumpHeldFor < Values.JumpBufferUpdates) || _jumpPressKept.IsRunning);
-        (_jumpBufferArmed, _landingArmsJump) = (false, false);
-        if (_jumpBuffered)
-            (_jumpHeldFor, _jumpPressKept) = (0, Countdown.Over);
-    }
-
-    /// <summary>
     /// Notes what is held on an update the player does not play, as a screen laid over play passes it by: whether
     /// the jump was held is taken from it for their next update of play, and how long it has been held stands as it
     /// was. So a jump held as play is taken up again goes on counting from where it stood, whatever was let go and
@@ -3806,19 +2523,6 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
     /// <remarks>Plainly nothing.</remarks>
     protected virtual void WhileShownUnplayed()
     {
-    }
-
-    /// <summary>Counts, at the end of an update, how many updates running the jump has been held beyond its first.</summary>
-    protected virtual void CountJumpHeld() => CountJumpHeld(_input);
-
-    /// <summary>Counts how many updates running the jump has been held beyond its first, by <paramref name="input"/>.</summary>
-    /// <param name="input">What is held on the update counted.</param>
-    [ModName("count_jump_held_by")]
-    protected virtual void CountJumpHeld(GameInput input)
-    {
-        bool held = input.IsHeld(GameAction.Jump);
-        _jumpHeldFor = held && _jumpWasHeld ? _jumpHeldFor + 1 : 0;
-        _jumpWasHeld = held;
     }
 
     /// <summary>
@@ -3877,277 +2581,6 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
 
     /// <summary>The state machine, once the player has entered a room.</summary>
     protected virtual StateMachine<Player> States => _states ?? throw new InvalidOperationException("The player is not in a room.");
-
-    /// <summary>How far the body reaches above and below its middle in a form.</summary>
-    /// <param name="form">The form's name; one the player does not have is an error.</param>
-    /// <returns>How far, in pixels.</returns>
-    public virtual int HalfHeightOf(string form) =>
-        Values.Forms.TryGetValue(form, out int halfHeight) ? halfHeight : throw new InvalidOperationException($"The player has no form named \"{form}\".");
-
-    /// <summary>The body's rectangle in a form, from the player's place at its middle.</summary>
-    /// <param name="form">The form's name.</param>
-    /// <returns>The rectangle.</returns>
-    protected virtual PixelRect BodyRectFor(string form) => new(-Values.HalfWidth, -HalfHeightOf(form), Values.HalfWidth * 2, HalfHeightOf(form) * 2);
-
-    /// <summary>
-    /// Takes a form. The body and the hurtbox keep the shape they had for the rest of the update: the form's own
-    /// shape is theirs from the player's next update on (<see cref="PublishForm"/>), so whatever meets the player
-    /// before then meets the body they had. The medium they move in is asked afresh, though: it goes by the feet of
-    /// the form they have as it is asked, and those have moved.
-    /// </summary>
-    /// <param name="form">The form's name, for which room has been felt already where it had to be.</param>
-    protected virtual void ApplyForm(string form)
-    {
-        Form = form;
-        _medium = null;
-    }
-
-    /// <summary>Puts the body and the hurtbox in the shape of the form the player is in.</summary>
-    protected virtual void PublishForm()
-    {
-        Body.Rect = BodyRectFor(Form);
-        Hurtbox.Rect = BodyRectFor(Form);
-    }
-
-    /// <summary>Adds a collider the player's scene did not supply.</summary>
-    /// <param name="name">What its node is called.</param>
-    /// <param name="role">The part it plays: to move by, or to be hit on.</param>
-    /// <returns>The collider.</returns>
-    protected virtual Collider AddCollider(string name, ColliderRole role)
-    {
-        var collider = new Collider { Name = name, Role = role };
-        AddChild(collider);
-        return collider;
-    }
-
-    /// <summary>The room's liquid, when <paramref name="point"/> is under it and the player's equipment does not let them move in it as in air.</summary>
-    /// <param name="point">The point of the player asked about, in the room.</param>
-    /// <returns>The liquid; null for none.</returns>
-    protected virtual Liquid? HinderingLiquid(PixelPosition point)
-    {
-        Liquid? liquid = Room.Liquid;
-        return liquid is not null && IsIn(liquid, point) && !Inventory.CanAny(liquid.Type.SlowingCancelledBy) ? liquid : null;
-    }
-
-    /// <summary>Works out the medium the player is in.</summary>
-    /// <returns>The medium.</returns>
-    protected virtual PlayerMedium FindMedium() => MediumAt(Feet);
-
-    /// <summary>The medium a point of the player is in: the liquid it is under, when that hinders them and they have a medium of its name, and otherwise air.</summary>
-    /// <param name="point">The point of the player asked about, in the room.</param>
-    /// <returns>The medium.</returns>
-    protected virtual PlayerMedium MediumAt(PixelPosition point)
-    {
-        Liquid? liquid = HinderingLiquid(point);
-        IReadOnlyList<PlayerMedium> mediums = MediumsInForce;
-        PlayerMedium? inLiquid = liquid is null ? null : mediums.FirstOrDefault(medium => medium.MediumName == liquid.Type.Name);
-        return inLiquid ?? mediums.First(medium => medium.MediumName == PlayerMedium.Air);
-    }
-
-    /// <summary>
-    /// The mediums the player moves in now: their own (<see cref="Mediums"/>), unless the game's rules of movement in
-    /// force give them others of the same names.
-    /// </summary>
-    protected virtual IReadOnlyList<PlayerMedium> MediumsInForce => Mediums;
-
-    /// <summary>
-    /// How many times over the player's speed across is halved by things clinging to them. Whatever clings says how
-    /// many (<see cref="BeSlowed"/>); it is never taken above <see cref="MostSpeedHalvings"/>.
-    /// </summary>
-    public virtual int SpeedHalvings { get; private set; }
-
-    /// <summary>
-    /// Has what clings to the player halve their speed across so many times, in place of however many it was; none
-    /// frees them of it.
-    /// </summary>
-    /// <param name="times">How many times their speed across is halved.</param>
-    public virtual void BeSlowed(int times)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegative(times);
-        SpeedHalvings = times;
-    }
-
-    /// <summary>
-    /// Puts the player where something that holds, carries or pushes them has them be, with no terrain asked. What moves
-    /// them against their will moves them by this and the members after it, and writes nothing of theirs.
-    /// </summary>
-    /// <param name="at">Where they are put.</param>
-    public virtual void BeMovedTo(PixelPosition at) => Position = at;
-
-    /// <summary>Moves the player by as much as something that holds, carries or pushes them moves them, with no terrain asked.</summary>
-    /// <param name="by">How far they are moved.</param>
-    public virtual void BeMovedBy(PixelOffset by) => Position += by;
-
-    /// <summary>
-    /// Puts the player somewhere (<see cref="BeMovedTo"/>) and has the view take them to have stood there across, so
-    /// that it does not follow the move as one of their own.
-    /// </summary>
-    /// <param name="at">Where they are put.</param>
-    public virtual void BeMovedAcrossUnfollowed(PixelPosition at)
-    {
-        Position = at;
-        Room.Camera.TakePlayerToHaveStoodAtX(at.X.Whole);
-    }
-
-    /// <summary>
-    /// Puts the player somewhere (<see cref="BeMovedTo"/>) and has the view take them to have stood there up and down,
-    /// so that it does not follow the move as one of their own.
-    /// </summary>
-    /// <param name="at">Where they are put.</param>
-    public virtual void BeMovedDownUnfollowed(PixelPosition at)
-    {
-        Position = at;
-        Room.Camera.TakePlayerToHaveStoodAtY(at.Y.Whole);
-    }
-
-    /// <summary>Takes all the player's speed from them, as something that has hold of them does.</summary>
-    public virtual void BeStopped() => Velocity = PixelVelocity.Zero;
-
-    /// <summary>Takes the player's speed up or down from them and leaves their speed across.</summary>
-    public virtual void BeStoppedUpOrDown() => Velocity = new PixelVelocity(Velocity.X, Pixels.Zero);
-
-    /// <summary>Turns the player's speed up or down the other way, as much as it was.</summary>
-    public virtual void BeTurnedBackUpOrDown() => Velocity = Velocity.WithY(-Velocity.Y);
-
-    /// <summary>
-    /// Cuts the player's speed up or down to so many whole pixels an update, the way it goes and its part of a pixel
-    /// kept.
-    /// </summary>
-    /// <param name="whole">The whole pixels an update it is cut to.</param>
-    public virtual void BeSlowedUpOrDownTo(int whole)
-    {
-        Pixels speed = Velocity.Y.Abs();
-        Velocity = Velocity.WithY(Velocity.Y.IsNegative ? -speed.WithWhole(whole) : speed.WithWhole(whole));
-    }
-
-    /// <summary>Turns the player to face a way, as something that takes hold of them does.</summary>
-    /// <param name="way">The way they are turned to face.</param>
-    public virtual void BeTurnedToFace(Facing way) => Facing = way;
-
-    /// <summary>Has the player aim at nothing but what is ahead of them.</summary>
-    public virtual void LetAimGo() => Aim = Aim.Forward;
-
-    /// <summary>
-    /// Takes energy from the player outright: no equipment lessens it, they are not knocked back and not made
-    /// invincible. For what has worked out itself how much it takes (<see cref="Sap"/> for a hit's).
-    /// </summary>
-    /// <param name="energy">How much is taken.</param>
-    public virtual void Drain(int energy) => Inventory.Lose(Inventory.Energy, energy);
-
-    /// <summary>Gives the player back some of an amount they carry, as something that heals them does.</summary>
-    /// <param name="amount">The amount's name.</param>
-    /// <param name="by">How much of it is given.</param>
-    public virtual void Restore(string amount, int by) => Inventory.Add(amount, by);
-
-    /// <summary>Gives the player back all they can carry of an amount.</summary>
-    /// <param name="amount">The amount's name.</param>
-    public virtual void RestoreAll(string amount) => Inventory.Fill(amount);
-
-    /// <summary>The most times the player's speed across can be halved.</summary>
-    [Export]
-    public virtual int MostSpeedHalvings { get; set; } = 4;
-
-    /// <summary>
-    /// A distance across moved this update, halved as many times as the player is slowed. Their own move across is
-    /// (<see cref="MoveAcross"/>); a state that moves them across by a speed of its own asks it of that speed.
-    /// </summary>
-    /// <param name="distance">The distance, leftward when less than nothing.</param>
-    /// <returns>The distance left.</returns>
-    public virtual Pixels Slowed(Pixels distance)
-    {
-        int halvings = Math.Clamp(SpeedHalvings + Conditions.SpeedHalvings, 0, MostSpeedHalvings);
-        return halvings == 0 ? distance : distance.Share(1, 1 << halvings);
-    }
-
-    /// <summary>
-    /// A distance moved this update, slowed by the liquid the player is in when they have no medium of its name: such
-    /// a player moves by air's values and the liquid's own share of them.
-    /// </summary>
-    /// <param name="distance">The distance along either axis, its sign kept.</param>
-    /// <returns>The distance left.</returns>
-    protected virtual Pixels InLiquid(Pixels distance)
-    {
-        Liquid? liquid = HinderingLiquid(Feet);
-        if (liquid is null || Medium.MediumName == liquid.Type.Name)
-            return distance;
-        return distance.IsNegative
-            ? -(-distance).Share(liquid.Type.SpeedTimes, liquid.Type.SpeedOver)
-            : distance.Share(liquid.Type.SpeedTimes, liquid.Type.SpeedOver);
-    }
-
-    /// <summary>
-    /// Whether an active body power saves the player from the touch of <paramref name="toucher"/>: the power's hit is
-    /// delivered to it there and then. An enemy's touch is then the player's attack on the enemy and never the
-    /// enemy's on the player, whatever the enemy makes of the hit: one the power cannot harm does not harm them
-    /// either. Anything else that touches them does nothing only when the hit hurt or destroyed it.
-    /// </summary>
-    /// <param name="toucher">What touches the player, struck on its first enabled hurtbox if it has one.</param>
-    /// <returns>Whether it does.</returns>
-    protected virtual bool BodyPowerStops(IHittable toucher)
-    {
-        if (!_bodyPowers.Any(power => power.IsActive))
-            return false;
-        bool harmed = false;
-        if (toucher is Node node && toucher.IsHitBy(HitSide.Player)
-            && EntityNode.CollidersOf(node).FirstOrDefault(collider => collider.Enabled && collider.Role == ColliderRole.Hurtbox) is { } hurtbox)
-        {
-            foreach (BodyPower power in _bodyPowers)
-            {
-                if (!power.IsActive)
-                    continue;
-                HitResult result = toucher.TakeHit(power.Hit with { Source = this }, hurtbox);
-                OnBodyPowerLanded(power, toucher, result);
-                if (result is HitResult.Hurt or HitResult.Destroyed)
-                {
-                    harmed = true;
-                    break;
-                }
-            }
-        }
-
-        return harmed || toucher is ITouchesPlayer { TouchIsPlayersAttack: true };
-    }
-
-    /// <summary>
-    /// Delivers each active body power's hit to whatever the body touches that is no enemy and nothing an enemy has
-    /// launched. An enemy is struck in its own turn, as its touch is tried against the player
-    /// (<see cref="BodyPowerStops"/>), and nowhere else: one the player's move has just brought them against is struck
-    /// on the next update, when its turn comes. The enemies' shots are not struck at all, as none of them lands on a
-    /// body that is an attack.
-    /// </summary>
-    protected virtual void DeliverBodyPowers()
-    {
-        foreach (BodyPower power in _bodyPowers)
-        {
-            if (!power.IsActive)
-                continue;
-            PixelRect body = BodyRect;
-            var reach = new PixelRect(body.Left - 1, body.Top - 1, body.Width + 2, body.Height + 2);
-            Hit hit = power.Hit with { Source = this };
-            foreach ((IHittable target, Collider _, HitResult result) in Room.DeliverHit(hit, reach, from: this, landsOn: target => target is not ITouchesPlayer))
-                OnBodyPowerLanded(power, target, result);
-
-            Room.Terrain.TakeHit(hit, reach, atOnce: true, breaks: type => BodyBreaks(power, type));
-        }
-    }
-
-    /// <summary>
-    /// Whether the hit of <paramref name="power"/>, delivered by the body to the terrain, breaks a block of
-    /// <paramref name="type"/> that its kinds break. The engine's player breaks every one; a game's may spare some by
-    /// how the body is as it meets them.
-    /// </summary>
-    /// <param name="power">The body power whose hit it is.</param>
-    /// <param name="type">The type of the block the hit's kinds break.</param>
-    /// <returns>Whether it does.</returns>
-    protected virtual bool BodyBreaks(BodyPower power, BlockType type) => true;
-
-    /// <summary>Called each time an active body power's hit has been delivered to something, with what became of it. The engine's player does nothing.</summary>
-    /// <param name="power">The power whose hit it was.</param>
-    /// <param name="target">What it was delivered to.</param>
-    /// <param name="result">What became of the hit.</param>
-    protected virtual void OnBodyPowerLanded(BodyPower power, IHittable target, HitResult result)
-    {
-    }
 
     /// <summary>
     /// Moves the player by whatever the blocks gave them to move by this update that their state made no move of: a
@@ -4212,7 +2645,7 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
                     : (eased ? pulling.Eased.ContactSpeed : speed);
                 Pixels limit = eased ? pulling.Eased.RiseLimit : pulling.RiseLimit;
                 if (limit > Pixels.Zero && Velocity.Y < -limit)
-                    Velocity = Velocity.WithY(-limit);
+                    BeGivenSpeed(Velocity.WithY(-limit));
                 down = pull;
             }
         }
@@ -4241,205 +2674,4 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
 
         return false;
     }
-
-    /// <summary>
-    /// How far a player standing still is taken down by a block's pull on one update: the pull and one pixel more, as a
-    /// standing player is pressed to the ground by one pixel more than they go; held to the limit of whatever block
-    /// the bottom row of their body would then lie in, where one gives a limit (<see cref="BlockType.StandingLimit"/>),
-    /// as sand's surface lets one who stands on it sink only a little at a time. An upward pull is as it is.
-    /// </summary>
-    /// <param name="pull">What the block gave them to go down by, upward when less than nothing.</param>
-    /// <returns>How far down.</returns>
-    protected virtual Pixels StandingSink(Pixels pull)
-    {
-        if (pull.IsNegative)
-            return pull;
-        Pixels pressed = pull + Pixels.FromWhole(1);
-        PixelRect body = BodyRect;
-        // The bottom row of the body they have, as far down as the press would carry it in whole pixels.
-        int row = body.Bottom - 1 + ((Position.Y + pressed).Whole - Position.Y.Whole);
-        // Only one standing still is held to the limit: one falling from rest goes down by the whole press.
-        foreach (Block under in IsFalling ? [] : Room.Terrain.BlocksIn(new PixelRect(body.Left, row, body.Width, 1)))
-        {
-            Pixels limit = under.Type.StandingLimit;
-            if (under.Type.Contact == BlockContact.PullsDown && limit > Pixels.Zero && pressed > limit && ActsNow(under))
-                pressed = limit;
-        }
-
-        return pressed;
-    }
-
-    /// <summary>
-    /// Takes this update's ongoing damage: what the room does where the player is, and what blocks they touch do, less
-    /// whatever their equipment cancels. Parts of a point carry over to later updates. The room's liquid harms them
-    /// by where their feet are: while the lowest row of their body is under its surface. A block that hurts whoever
-    /// is in it hurts by where they stood as the update began; a solid one, by having stopped a move of theirs on it.
-    /// The hit of one they stood in has already landed (<see cref="TakeHitOfBlocksStoodIn"/>); one that stopped a move
-    /// lands its hit here.
-    /// </summary>
-    protected virtual void TakeOngoingDamage()
-    {
-        int hundredths = _addedOngoing;
-        _addedOngoing = 0;
-        bool tellsLooks = Room.TellsLooks;
-        string? burnedBy = null;
-        foreach ((string source, int amount) in Room.OngoingDamageAt(Feet, Stops))
-        {
-            if (Room.Liquid is { } liquid && source == liquid.Type.Name)
-            {
-                if (!State.HarmedByLiquid || Inventory.CanAny(liquid.Type.DamageCancelledBy) || IsCancelled(source))
-                    continue;
-
-                // What the liquid adds is the game's to say, by what the update has gathered before it.
-                hundredths += LiquidDamageAdded(hundredths, amount);
-            }
-            else
-            {
-                if (IsCancelled(source))
-                    continue;
-                hundredths += amount;
-            }
-
-            if (amount > 0)
-            {
-                OnRoomDamage(source);
-                if (tellsLooks)
-                    burnedBy = source;
-            }
-        }
-
-        if (burnedBy is not null)
-        {
-            PixelRect body = BodyRect;
-            Room.Signal(Engine.Looks.LookSignals.PlayerBurned, PixelPosition.FromWhole(body.Left + body.Width / 2, body.Top + body.Height / 2), new Engine.Looks.BurnFacts(burnedBy));
-        }
-
-        int blockHit = 0;
-        // The blocks they were in as the update began, and the solid ones that stopped a move of theirs on it.
-        foreach (Block block in _stoodIn.Concat(BlocksMet()).Distinct())
-        {
-            if (!Harms(block))
-                continue;
-            hundredths += block.Type.ContactDamageHundredths;
-            if (!_stoodIn.Contains(block))
-                blockHit = Math.Max(blockHit, block.Type.ContactHit);
-        }
-
-        // A block that hits, as a spike does, lands the hardest hit of those touched.
-        if (blockHit > 0)
-            TakeHit(new Hit(blockHit, HitSide.Neutral, HitKind.Hazard), Hurtbox);
-
-        // A state that holds ongoing damage gathers it; the first update out of one takes all it gathered.
-        if (State.HoldsOngoingDamage)
-        {
-            _heldOngoing += hundredths;
-            return;
-        }
-
-        hundredths += _heldOngoing;
-        _heldOngoing = 0;
-        int points = OngoingPointsTaken(hundredths);
-        if (points > 0)
-            Inventory.Lose(Inventory.Energy, points);
-    }
-
-    /// <summary>
-    /// Lands the hit of the blocks the player stands in as the update begins, the hardest of them, before they attack,
-    /// the enemies act or they move: the blocks the player is in are looked at with their input, and a spike's air
-    /// there makes them unhittable at once, so what touches them later in the update finds them so. Its knockback is
-    /// taken as any hurt's is, once they have moved.
-    /// </summary>
-    protected virtual void TakeHitOfBlocksStoodIn()
-    {
-        int blockHit = _stoodIn.Where(Harms).Select(block => block.Type.ContactHit).DefaultIfEmpty(0).Max();
-        if (blockHit > 0)
-            TakeHit(new Hit(blockHit, HitSide.Neutral, HitKind.Hazard), Hurtbox);
-    }
-
-    /// <summary>
-    /// Whether a block hurts the player who touches it: it is one that hurts, the player's equipment does not cancel
-    /// what blocks do, and it does not spare a body that is an attack while theirs is one.
-    /// </summary>
-    /// <param name="block">A block the player stands in or has met.</param>
-    /// <returns>Whether it does.</returns>
-    protected virtual bool Harms(Block block) =>
-        Hurts(block.Type) && !(block.Type.SparesBodyPowers && _bodyPowers.Any(power => power.IsActive));
-
-    /// <summary>
-    /// Whether a block of <paramref name="type"/> hurts the player now: it is one that hurts, under a rule of the game
-    /// that holds where it names one, and the player's equipment does not cancel what blocks do.
-    /// </summary>
-    /// <param name="type">The block's type.</param>
-    /// <returns>Whether it does.</returns>
-    protected virtual bool Hurts(BlockType type) =>
-        type.Contact == BlockContact.Hurts && (type.HurtsOnlyUnder.Length == 0 || Room.Decisions.To(type.HurtsOnlyUnder, Room)) && !IsCancelled("blocks");
-
-    /// <summary>
-    /// Lands the hit of the blocks a form's fitting was stopped by, those met since there were
-    /// <paramref name="metBefore"/>: a block that hits whoever meets it, as a spike does, hits a body fitted against
-    /// it as it hits one whose move it stopped. It lands as the fitting is done and not with the update's moves: of
-    /// a state entered as an update ends, the knockback it asks for waits for the player's next move, since a form is
-    /// fitted only once a knockback has been looked for. What such a block does a little every update is taken with the
-    /// next ongoing damage.
-    /// </summary>
-    /// <param name="metBefore">How many tiles the body had met before the fitting; those after are the fitting's, and are taken off the list.</param>
-    protected virtual void TakeHitOfBlocksFittedAgainst(int metBefore)
-    {
-        List<PixelRect> tiles = _met.GetRange(metBefore, _met.Count - metBefore);
-        _met.RemoveRange(metBefore, tiles.Count);
-        int blockHit = 0;
-        foreach (Block block in tiles.SelectMany(Room.Terrain.BlocksIn).Distinct())
-        {
-            if (!Hurts(block.Type))
-                continue;
-            _addedOngoing += block.Type.ContactDamageHundredths;
-            blockHit = Math.Max(blockHit, block.Type.ContactHit);
-        }
-
-        if (blockHit > 0)
-            TakeHit(new Hit(blockHit, HitSide.Neutral, HitKind.Hazard), Hurtbox);
-    }
-
-    /// <summary>
-    /// How many whole points this update's ongoing damage takes, of the hundredths of a point that reached the
-    /// player. The game says: what it keeps of a part of a point, what its equipment lessens, and when a point is taken.
-    /// </summary>
-    /// <param name="hundredths">What reached the player on this update, in hundredths of a point.</param>
-    /// <returns>How many whole points.</returns>
-    /// <remarks>Plainly the hundredths, divided by the player's armour (<see cref="ArmourDivisor"/>), are kept until they make a point.</remarks>
-    protected virtual int OngoingPointsTaken(int hundredths)
-    {
-        _ongoingHundredths += hundredths / ArmourDivisor;
-        int points = _ongoingHundredths / 100;
-        _ongoingHundredths %= 100;
-        return points;
-    }
-
-    /// <summary>The hundredths of a point of ongoing damage kept toward the next whole one, as the plain <see cref="OngoingPointsTaken"/> keeps them.</summary>
-    private int _ongoingHundredths;
-
-    /// <summary>
-    /// What the room's liquid adds to this update's ongoing damage, in hundredths of a point: it does
-    /// <paramref name="hundredths"/>, and the update has gathered <paramref name="gathered"/> before it. The game says.
-    /// </summary>
-    /// <param name="gathered">What the update has gathered before it, in hundredths of a point.</param>
-    /// <param name="hundredths">What the liquid does, in hundredths of a point.</param>
-    /// <returns>What it adds, in hundredths of a point.</returns>
-    /// <remarks>Plainly what the liquid does.</remarks>
-    protected virtual int LiquidDamageAdded(int gathered, int hundredths) => hundredths;
-
-    /// <summary>
-    /// Called on each update for each thing of the room itself that does the player ongoing damage, its heat or its
-    /// liquid, in the order the room names them. The engine's player does nothing.
-    /// </summary>
-    /// <param name="source">What does the damage, by the name it is cancelled by.</param>
-    protected virtual void OnRoomDamage(string source)
-    {
-    }
-
-    /// <summary>Whether switched-on equipment cancels ongoing damage from a source.</summary>
-    /// <param name="source">The source, by its name, as a liquid's or "blocks"; one the values say nothing of is never cancelled.</param>
-    /// <returns>Whether it does.</returns>
-    protected virtual bool IsCancelled(string source) =>
-        _ongoingCancelledBy.TryGetValue(source, out IReadOnlyList<string>? abilities) && Inventory.CanAny(abilities);
 }

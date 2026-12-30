@@ -14,8 +14,8 @@ public sealed class InputPlayback : IInputSource
     /// <summary>The player's files the recording starts from, by their path within the player's folder, each its text.</summary>
     private readonly Dictionary<string, string> _files;
 
-    /// <summary>Each update's inputs down and those pressed again, by name, buttons pressed, pointer, fingers and pushes, the first update's first.</summary>
-    private readonly List<(string[] Held, string[] Again, string[] Buttons, Pointer Pointer, Touch[] Touches, IReadOnlyDictionary<string, Push> Pushes)> _updates;
+    /// <summary>Each update's inputs down and those pressed again, by name, buttons pressed, pointer, fingers, pushes and controllers, the first update's first.</summary>
+    private readonly List<(string[] Held, string[] Again, string[] Buttons, Pointer Pointer, Touch[] Touches, IReadOnlyDictionary<string, Push> Pushes, DevicesUsed Devices)> _updates;
 
     /// <summary>The picture's size as of each update it changed on, in order.</summary>
     private readonly List<(long Update, int Width, int Height)> _screens;
@@ -32,7 +32,7 @@ public sealed class InputPlayback : IInputSource
     /// <param name="mods">The mods that change play its session started with.</param>
     /// <param name="updates">Each update's inputs down and those pressed again, by name, buttons pressed, pointer, fingers and pushes, the first update's first.</param>
     /// <param name="screens">The picture's width and height as of each update it changed on, in order.</param>
-    private InputPlayback(string file, Dictionary<string, string> files, IReadOnlyList<Content.RecordedMod> mods, List<(string[], string[], string[], Pointer, Touch[], IReadOnlyDictionary<string, Push>)> updates, List<(long, int, int)> screens)
+    private InputPlayback(string file, Dictionary<string, string> files, IReadOnlyList<Content.RecordedMod> mods, List<(string[], string[], string[], Pointer, Touch[], IReadOnlyDictionary<string, Push>, DevicesUsed)> updates, List<(long, int, int)> screens)
     {
         File = file;
         _files = files;
@@ -96,7 +96,7 @@ public sealed class InputPlayback : IInputSource
                 throw new InvalidDataException($"{file} is no recording of a form this game plays: its first line is {lines[0]}.");
         }
 
-        var updates = new List<(string[], string[], string[], Pointer, Touch[], IReadOnlyDictionary<string, Push>)>();
+        var updates = new List<(string[], string[], string[], Pointer, Touch[], IReadOnlyDictionary<string, Push>, DevicesUsed)>();
         var screens = new List<(long, int, int)>();
 
         // The pointer stays where it last moved to, as the recording writes where it stands only as it moves.
@@ -107,6 +107,9 @@ public sealed class InputPlayback : IInputSource
 
         // And the inputs on sticks stay pushed as they were last written.
         IReadOnlyDictionary<string, Push> pushes = InputSample.NoPushes;
+
+        // And the player's controllers stay as they were last written: none in a recording made before they were.
+        DevicesUsed devices = DevicesUsed.None;
         for (int index = 1; index < lines.Length; index++)
         {
             var line = new RecordingLine();
@@ -138,7 +141,10 @@ public sealed class InputPlayback : IInputSource
                     pushes = pushed.ToDictionary(push => push.Key, push => Push.To(push.Value[0], push.Value[1]));
                 }
 
-                updates.Add(([.. held], [.. line.Again ?? []], [.. Required(file, index, line.Buttons, "buttons")], pointer, touches, pushes));
+                if (line.Controllers is { } controllers)
+                    devices = new DevicesUsed(Recorded(file, index, lines[index], controllers, "held"), Recorded(file, index, lines[index], controllers, "played"));
+
+                updates.Add(([.. held], [.. line.Again ?? []], [.. Required(file, index, line.Buttons, "buttons")], pointer, touches, pushes, devices));
             }
             else if (line.Screen is { } screen)
             {
@@ -233,6 +239,26 @@ public sealed class InputPlayback : IInputSource
     /// <inheritdoc/>
     /// <remarks>How far the recording has each input pushed in the update whose inputs were last given; once the recording is over, none.</remarks>
     public IReadOnlyDictionary<string, Push> TakePushes(ControlSchemes schemes) => _given >= 1 && _given <= _updates.Count ? _updates[_given - 1].Pushes : InputSample.NoPushes;
+
+    /// <inheritdoc/>
+    /// <remarks>The controllers the recording has in the update whose inputs were last given; once the recording is over, as it last had them.</remarks>
+    public DevicesUsed TakeDevices() => _given >= 1 && _updates.Count > 0 ? _updates[Math.Min(_given, _updates.Count) - 1].Devices : DevicesUsed.None;
+
+    /// <summary>The controller a line gives under <paramref name="name"/>; none where it gives none there.</summary>
+    /// <param name="file">The recording's path, for what is said where it is wrong.</param>
+    /// <param name="index">The line's number, counting from 0.</param>
+    /// <param name="line">The line's text.</param>
+    /// <param name="controllers">What the line gives of the controllers.</param>
+    /// <param name="name">"held" or "played".</param>
+    /// <exception cref="InvalidDataException">It is not a kind's id and a family of labels.</exception>
+    private static ControllerUsed? Recorded(string file, int index, string line, Dictionary<string, List<string>> controllers, string name)
+    {
+        if (!controllers.TryGetValue(name, out List<string>? written))
+            return null;
+        if (written.Count != 2 || !Enum.TryParse(written[1], out FaceLabels labels))
+            throw new InvalidDataException($"{file}, line {index + 1}: {line} gives a controller other than as its kind's id and what its buttons are labelled.");
+        return new ControllerUsed(written[0], labels);
+    }
 
     /// <summary>Fills a line's class from line <paramref name="index"/> of the recording.</summary>
     /// <param name="file">The recording's path, for what is said where the line cannot be read.</param>

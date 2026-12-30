@@ -102,7 +102,7 @@ public sealed class ControlSchemes(GameSession session)
 
         // The menus' scheme is told nothing of an input the other has of the same name: the intent is that one's to answer.
         Menus.Step(new SchemeInputs(MenuInputs(play).ToDictionary(input => input.Name, input => inputs[input.Name])), situation, intents);
-        return new GameInput(intents, sample.ButtonsPressed, sample.Pointer, sample.Touches);
+        return new GameInput(intents, sample.ButtonsPressed, sample.Pointer, sample.Touches, sample.Devices);
     }
 
     /// <summary>

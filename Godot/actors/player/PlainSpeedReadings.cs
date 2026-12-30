@@ -11,8 +11,9 @@ public sealed class PlainSpeedReadings : ISpeedReadings
     /// <inheritdoc/>
     public bool IsAtCap(Pixels dash, Pixels cap) => dash >= cap;
 
-    /// <summary>However the player is held to be going, it is how fast they move that is compared.</summary>
-    /// <param name="size">The speed, in pixels an update, either way.</param>
+    /// <summary>Whatever course the player is on, it is how fast they move that is compared.</summary>
+    /// <param name="down">The speed, in pixels an update, either way.</param>
+    /// <param name="course">The course the player is on, which changes nothing here.</param>
     /// <param name="whole">How many whole pixels an update are to be reached.</param>
-    public bool ReachesWhole(Pixels size, int whole) => size.Abs().Whole >= whole;
+    public bool ReachesWhole(Pixels down, Course course, int whole) => down.Abs().Whole >= whole;
 }

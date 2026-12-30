@@ -18,7 +18,7 @@ public sealed class CameraChecks
         using var assets = new TempAssets();
         var cells = new RoomScrollCells();
         cells.Load(2, 2, [ScreenScroll.Open, ScreenScroll.Open, ScreenScroll.Open, ScreenScroll.Open], "", assets.Library);
-        var camera = new Camera(100, 80) { Screen = 128 };
+        var camera = new Camera(100, 80) { ClosedScreenDrift = 2, Screen = 128 };
         camera.EnterRoom(cells, 2, 2);
 
         camera.Place(1000, 1000);
@@ -40,7 +40,7 @@ public sealed class CameraChecks
         using var assets = new TempAssets();
         var cells = new RoomScrollCells();
         cells.Load(2, 2, [ScreenScroll.Open, ScreenScroll.Open, ScreenScroll.Open, ScreenScroll.Open], "", assets.Library);
-        var camera = new Camera(320, 180);
+        var camera = new Camera(320, 180) { Screen = 256, ClosedScreenDrift = 2 };
         camera.EnterRoom(cells, 2, 2, ownSize: (400, 300));
 
         camera.Place(1000, 1000);
@@ -87,8 +87,8 @@ public sealed class CameraChecks
             return camera.Left;
         }
 
-        Expect.Equal(0, LeftAfterAnUpdate(new Camera(256, 224)));
-        Expect.Equal(3, LeftAfterAnUpdate(new Camera(256, 224) { CheckedAcrossIn = 128, CheckedDownIn = 128 }));
+        Expect.Equal(0, LeftAfterAnUpdate(new Camera(256, 224) { ClosedScreenDrift = 2 }));
+        Expect.Equal(3, LeftAfterAnUpdate(new Camera(256, 224) { ClosedScreenDrift = 2, CheckedAcrossIn = 128, CheckedDownIn = 128 }));
     }
 
     /// <summary>
@@ -111,7 +111,7 @@ public sealed class CameraChecks
             return camera.Left;
         }
 
-        Expect.Equal(0, LeftAfterAnUpdate(new Camera(256, 224)));
-        Expect.Equal(256, LeftAfterAnUpdate(new Camera(256, 224) { BelowNothingIsPastEveryBoundary = true }));
+        Expect.Equal(0, LeftAfterAnUpdate(new Camera(256, 224) { ClosedScreenDrift = 2 }));
+        Expect.Equal(256, LeftAfterAnUpdate(new Camera(256, 224) { ClosedScreenDrift = 2, BelowNothingIsPastEveryBoundary = true }));
     }
 }

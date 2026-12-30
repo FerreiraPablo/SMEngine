@@ -168,7 +168,7 @@ public abstract partial class PlayerState : State<Player>
         if (cut.IsZero)
             owner.FallFromRest();
         else if (owner.Velocity.Y < cut)
-            owner.Velocity = owner.Velocity.WithY(cut);
+            owner.BeGivenSpeed(owner.Velocity.WithY(cut));
     }
 
     /// <summary>

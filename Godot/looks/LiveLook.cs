@@ -215,12 +215,42 @@ public sealed partial class LiveLook : Node2D, ISteppedLook, IDrawnLook, IToldLo
             }
         }
 
-        if (_data.Code is not { } code)
+        if (CodeOf(file, _data) is not { } code)
             return;
-        if (!code.StartsWith(LookFile.FolderOf(file), StringComparison.Ordinal))
-            throw new ContentException(file, $"names the code \"{code}\", and a look's code is in its own folder, {LookFile.FolderOf(file)}.");
         _code = new ModPart(content, code, this, ModCodeFor.Looks);
         Listens = _code.Find("on_cue") is not null || LookSignals.All.Any(signal => _code.Find("on_" + signal) is not null);
+    }
+
+    /// <summary>The file of code the look whose data file is at <paramref name="file"/> names, by its path in the mod; none where its data names none.</summary>
+    /// <param name="file">The look's data file, by its path within the assets tree.</param>
+    /// <param name="data">What that file gives.</param>
+    /// <exception cref="ContentException">It names code that is not in the look's own folder.</exception>
+    private static string? CodeOf(string file, LookData data)
+    {
+        if (data.Code is not { } code)
+            return null;
+        if (!code.StartsWith(LookFile.FolderOf(file), StringComparison.Ordinal))
+            throw new ContentException(file, $"names the code \"{code}\", and a look's code is in its own folder, {LookFile.FolderOf(file)}.");
+        return code;
+    }
+
+    /// <summary>
+    /// Whether the code of the look whose data file is at <paramref name="file"/> gives a function <paramref name="name"/>, as
+    /// <see cref="Gives"/> answers of a look made: asked of its file of code, which is run once however often it is asked for,
+    /// with no look made.
+    /// </summary>
+    /// <param name="content">The library, with the mods laid over it.</param>
+    /// <param name="file">The look's data file, by its path within the assets tree.</param>
+    /// <param name="data">What that file gives.</param>
+    /// <param name="name">The function's whole name, such as "draw_page".</param>
+    /// <exception cref="ContentException">Its code cannot be read, or is not in its own folder.</exception>
+    /// <exception cref="Engine.Scripting.ModCodeException">Its code cannot be run.</exception>
+    internal static bool CodeGives(ContentLibrary content, string file, LookData data, string name)
+    {
+        if (CodeOf(file, data) is not { } code)
+            return false;
+        (ModThings mod, int module) = content.LoadCode(code, ModCodeFor.Looks);
+        return mod.Code.Find(module, name) is not null;
     }
 
     /// <summary>Whether its code gives a function that answers a signal or a cue, found as it is opened.</summary>
@@ -774,7 +804,7 @@ public sealed partial class LiveLook : Node2D, ISteppedLook, IDrawnLook, IToldLo
     /// <summary>What the HUD shows, for a look of the HUD.</summary>
     /// <exception cref="InvalidOperationException">It is no look of the HUD.</exception>
     [ForMods]
-    private HudFacts Hud => (_stage?.Hud ?? throw new InvalidOperationException("The look is not shown with the HUD.")).Facts;
+    private Engine.Scripting.ModValue Hud => (_stage?.Hud ?? throw new InvalidOperationException("The look is not shown with the HUD.")).FactsFor(Code.Things);
 
     /// <summary>The message it is shown with, for a look of a message.</summary>
     /// <exception cref="InvalidOperationException">It is no look of a message.</exception>

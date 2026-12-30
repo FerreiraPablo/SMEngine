@@ -25,8 +25,9 @@ public abstract partial class GameHud : ScreenLayer
     /// <summary>How many pixels at the display's top are the HUD's own, which the controls laid over play from a top corner stand under; none unless the game's says.</summary>
     public virtual int StripHeight => 0;
 
-    /// <summary>What it shows, as a look of the HUD sees it (#5311), as it last showed itself; asked only by such a look.</summary>
-    internal abstract Engine.Looks.HudFacts Facts { get; }
+    /// <summary>What it shows, as a look of the HUD sees it (#5311), as it last showed itself, in a record of the game's own; asked only by such a look.</summary>
+    /// <param name="mod">The mod's things, which the record is turned for.</param>
+    internal abstract Engine.Scripting.ModValue FactsFor(Engine.Mods.ModThings mod);
 
     /// <summary>
     /// The controls on the screen over play (#4627): places on the HUD the pointer presses, as it now shows them, each

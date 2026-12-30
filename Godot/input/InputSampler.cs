@@ -31,6 +31,7 @@ public sealed class InputSampler
         return new InputSample(down, pressed, _source.TakeButtonsPressed(), _source.TakePointer(), _source.TakeTouches(), _source.TakePushes(schemes))
         {
             PressedAgain = again,
+            Devices = _source.TakeDevices(),
         };
     }
 }

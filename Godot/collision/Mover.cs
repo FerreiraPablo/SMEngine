@@ -64,6 +64,8 @@ public sealed class Mover
                 owner.Position = owner.Position with { X = Pixels.FromWhole(owner.Position.X.Whole + step) };
                 if (startedOnGround)
                     FollowGroundDown(body, options);
+                if (options.AtEachPixel is { } carriesOn && !carriesOn())
+                    return EndedWhenAsked(owner.Position.X - start);
                 continue;
             }
 
@@ -72,6 +74,8 @@ public sealed class Mover
             {
                 owner.Position = new PixelPosition(
                     Pixels.FromWhole(owner.Position.X.Whole + step), owner.Position.Y.WithWhole(owner.Position.Y.Whole - climb));
+                if (options.AtEachPixel is { } climbsOn && !climbsOn())
+                    return EndedWhenAsked(owner.Position.X - start);
                 continue;
             }
 
@@ -127,6 +131,8 @@ public sealed class Mover
             }
 
             owner.Position = owner.Position with { Y = Pixels.FromWhole(owner.Position.Y.Whole + step) };
+            if (options.AtEachPixel is { } carriesOn && !carriesOn())
+                return EndedWhenAsked(owner.Position.Y - start);
         }
 
         if (step > 0 && !distance.IsZero && options.LandsFlush)
@@ -143,6 +149,47 @@ public sealed class Mover
         owner.Position = owner.Position with { Y = target };
         return MoveResult.Free(distance);
     }
+
+    /// <summary>
+    /// Moves <paramref name="body"/>'s owner across and down at once by <paramref name="offset"/>, a pixel at a time:
+    /// a pixel along the longer way at each step, and along the shorter its share of the steps so far. It goes on
+    /// whole pixels, and takes its parts of a pixel where the move ends. For what flies straight at any angle and
+    /// meets things a pixel at a time (<see cref="MoveOptions.AtEachPixel"/>), as a shot does.
+    /// </summary>
+    /// <param name="body">The body moved.</param>
+    /// <param name="offset">How far it goes, across and down, when nothing stops it.</param>
+    /// <param name="options">The ways this move differs from the plain one. It is tried at every pixel.</param>
+    /// <returns>How it went; how far, where it was stopped, is the steps it took, each a pixel along the longer way.</returns>
+    public MoveResult MoveAlong(Collider body, PixelOffset offset, MoveOptions options)
+    {
+        ICollisionOwner owner = body.CollisionOwner;
+        PixelPosition target = owner.Position + offset;
+        int acrossPixels = target.X.Whole - owner.Position.X.Whole, downPixels = target.Y.Whole - owner.Position.Y.Whole;
+        int steps = Math.Max(Math.Abs(acrossPixels), Math.Abs(downPixels));
+        for (int step = 1; step <= steps; step++)
+        {
+            int across = Math.Sign(acrossPixels) * (Math.Abs(acrossPixels) * step / steps - Math.Abs(acrossPixels) * (step - 1) / steps);
+            int down = Math.Sign(downPixels) * (Math.Abs(downPixels) * step / steps - Math.Abs(downPixels) * (step - 1) / steps);
+            Obstacle obstacle = FindObstacle(body.RoomRect.MovedBy(across, down), owner, options);
+            if (obstacle.Found)
+            {
+                owner.Position = PixelPosition.FromWhole(owner.Position.X.Whole, owner.Position.Y.Whole);
+                return new MoveResult(Pixels.FromWhole(step - 1), true, obstacle.Solid is null, obstacle.Solid);
+            }
+
+            owner.Position = PixelPosition.FromWhole(owner.Position.X.Whole + across, owner.Position.Y.Whole + down);
+            if (options.AtEachPixel is { } carriesOn && !carriesOn())
+                return EndedWhenAsked(Pixels.FromWhole(step));
+        }
+
+        owner.Position = new PixelPosition(target.X.WithWhole(owner.Position.X.Whole), target.Y.WithWhole(owner.Position.Y.Whole));
+        return MoveResult.Free(Pixels.FromWhole(steps));
+    }
+
+    /// <summary>A move ended by what it asked at a pixel (<see cref="MoveOptions.AtEachPixel"/>).</summary>
+    /// <param name="moved">How far it had gone.</param>
+    /// <returns>The move, told as ended so.</returns>
+    private static MoveResult EndedWhenAsked(Pixels moved) => new(moved, true, false, null) { EndedWhenAsked = true };
 
     /// <summary>
     /// How far of a move along one way a mover kept within a stretch of pixels may go, where that is less than the move:

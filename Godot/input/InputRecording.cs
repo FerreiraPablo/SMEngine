@@ -60,6 +60,9 @@ public sealed class InputRecording : IDisposable
     /// <summary>How far the inputs on sticks were pushed as last written: none at first.</summary>
     private IReadOnlyDictionary<string, Push> _pushes = InputSample.NoPushes;
 
+    /// <summary>The controllers the player had as last written: none at first.</summary>
+    private DevicesUsed _devices = DevicesUsed.None;
+
     /// <summary>A recording to <paramref name="file"/>, its thread started and no line written yet.</summary>
     /// <param name="file">The file's path on disk, in a folder that is there; one there already is written over.</param>
     private InputRecording(string file)
@@ -159,6 +162,7 @@ public sealed class InputRecording : IDisposable
             Down = input.Pointer.Down ? true : null,
             Touches = TouchesChanged(input.Touches) ? [.. input.Touches.Select(touch => new List<int> { touch.At.X, touch.At.Y, touch.Finger })] : null,
             Pushes = PushesChanged(input.Pushes) ? input.Pushes.OrderBy(push => push.Key, StringComparer.Ordinal).ToDictionary(push => push.Key, push => new List<int> { push.Value.X, push.Value.Y }) : null,
+            Controllers = DevicesChanged(input.Devices) ? Written(input.Devices) : null,
         }.Serialize());
     }
 
@@ -180,6 +184,28 @@ public sealed class InputRecording : IDisposable
             return false;
         _pushes = pushes;
         return true;
+    }
+
+    /// <summary>Whether the player's controllers are not as last written; if not, they are taken as written.</summary>
+    /// <param name="devices">The controllers the player has in the update being written.</param>
+    private bool DevicesChanged(DevicesUsed devices)
+    {
+        if (devices == _devices)
+            return false;
+        _devices = devices;
+        return true;
+    }
+
+    /// <summary><paramref name="devices"/> as a line writes them (<see cref="RecordingLine.Controllers"/>).</summary>
+    /// <param name="devices">The controllers the player has.</param>
+    private static Dictionary<string, List<string>> Written(DevicesUsed devices)
+    {
+        var written = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        if (devices.Held is { } held)
+            written["held"] = [held.Kind, held.Suggested.ToString()];
+        if (devices.Played is { } played)
+            written["played"] = [played.Kind, played.Suggested.ToString()];
+        return written;
     }
 
     /// <summary>

@@ -94,4 +94,61 @@ public sealed record PlayRules
     /// which must then be a power of two. Plainly it is left with the longer of what it had and what is asked.
     /// </summary>
     public bool ShakeSustainedInRounds { get; init; }
+
+    /// <summary>
+    /// How many pixels short of a screen's bottom the view's bottom comes to rest in a screen that does not align the
+    /// view to its top. None, plainly.
+    /// </summary>
+    public int ViewRestsShortBy { get; init; }
+
+    /// <summary>How many pixels more than its speed the view drifts each update out of, or back from, a screen closed to it.</summary>
+    public int ClosedScreenDrift { get; init; }
+
+    /// <summary>How many updates the session's clock counts before it comes round to zero; nothing for a clock that never does.</summary>
+    public int ClockPeriod { get; init; }
+
+    /// <summary>How many updates the clock's short count counts before it comes round to zero; nothing for one that never does.</summary>
+    public int ShortClockPeriod { get; init; }
+
+    /// <summary>
+    /// How many updates of an enemy's hurt flash are still to come when the hurt stops holding its behaviour. None:
+    /// the hurt lasts as long as the flash.
+    /// </summary>
+    public int EnemyHurtEndsAtFlashLeft { get; init; }
+
+    /// <summary>
+    /// The side, in pixels, of the squares of a room, counted from its top left corner, in which a shot of the
+    /// player's and a shot of the enemies' must both stand to meet, whatever their sizes.
+    /// </summary>
+    public int ShotMeetingSquare { get; init; }
+
+    /// <summary>
+    /// How many updates the place of a spent drop goes on being held, by something that shows nothing: a pickup
+    /// taken or run out, a drop that came to nothing. What takes a destroyed thing's place arrives as it ends.
+    /// </summary>
+    public int SpentDropUpdates { get; init; }
+
+    /// <summary>
+    /// For how many updates in turn a hurt enemy shows its flash and then its own look, by the enemies' passes
+    /// counted with the one it is drawn after, which every enemy shares. None: the flash shows on every update it runs.
+    /// </summary>
+    public int EnemyFlashUpdatesEachWay { get; init; }
+
+    /// <summary>
+    /// How many updates of a freeze are left when a frozen enemy's look stops showing steadily and begins to blink,
+    /// and for how many updates in turn it then shows its frozen look and its own. No updates each way: it never
+    /// blinks.
+    /// </summary>
+    public int FrozenLookSteadyUpdates { get; init; }
+
+    /// <inheritdoc cref="FrozenLookSteadyUpdates"/>
+    public int FrozenLookBlinkUpdatesEachWay { get; init; }
+
+    /// <summary>
+    /// For how many updates an enemy is shown shaken (<see cref="Engine.Actors.Enemy.ShakeFor"/>) by a shake of the
+    /// room that reaches what its enemies have launched (<see cref="Engine.World.Earthquake.ThrowsThings"/>): each
+    /// update such a shake throws the room, every enemy that took its turn has its own shake started over at this
+    /// length, once it has been shown. The enemies themselves are never thrown by the shake's own distance.
+    /// </summary>
+    public int ShakenEnemyShows { get; init; }
 }

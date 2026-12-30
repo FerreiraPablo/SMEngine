@@ -8,12 +8,12 @@ namespace Engine.World.Effects;
 /// How lava and acid are drawn (<see cref="BoilingLiquid"/>), each worked out once a pixel of the game, what lies behind them read by
 /// whole pixels, so that they stay as sharp as the pixel art they lie over.
 /// <list type="bullet">
-/// <item>Lava is thick molten rock, its own colour added over what lies behind it, so that what is under its surface
+/// <item>A thick one, as lava is, is molten rock, its own colour added over what lies behind it, so that what is under its surface
 /// (the player wading in it) shows through, its top glowing in four dithered bands of heat that step round one after
 /// another. Its surface lies nearly still, a whole pixel high at each column. Each stretch of it has one bubble at a
 /// time living one life: it rises through the top of the melt, swells into a dome that may spill into the next stretch,
 /// bursts, flinging droplets of a single pixel, and the stretch rests.</item>
-/// <item>Acid is a thin, restless, caustic liquid of a fluorescent green: clear at its top and thickening to a dithered murk, what
+/// <item>A thin one, as acid is, is a restless, caustic liquid of a fluorescent green: clear at its top and thickening to a dithered murk, what
 /// lies in it turned green, bright things the less so, a sparse fizz streaming off their tops and pouring off the
 /// player while it hurts them. Small bubbles rise fast all through it, each born in open liquid and rising until it
 /// meets the room's rock or the surface; now and then a vent pours a stream off a floor of rock, and rarely a big
@@ -26,7 +26,7 @@ namespace Engine.World.Effects;
 public static class HotLiquidLook
 {
     /// <summary>
-    /// The shader code of lava and acid (<c>lava_at</c>, <c>acid_at</c>), the part <c>look:hot_liquid</c> a mod's shader may take in
+    /// The shader code of lava and acid (<c>thick_at</c>, <c>thin_at</c>), the part <c>look:hot_liquid</c> a mod's shader may take in
     /// (<see cref="LiquidParts"/>). It needs the picture beneath (<see cref="LookPieces.Beneath"/>), what the liquids share (<see cref="LiquidCode.Code"/>), the
     /// splashes' (<see cref="LiquidStir.Code"/>) and where the room is solid (<see cref="LookPieces.Solid"/>) declared before it.
     /// </summary>
@@ -50,7 +50,7 @@ public static class HotLiquidLook
         float bayer4(vec2 a) {
             return bayer2(0.5 * a) * 0.25 + bayer2(a);
         }
-        // Lava's bubbles: each stretch of the surface has one bubble at a time, living one life. It rises through the top of the
+        // A thick one's bubbles: each stretch of the surface has one bubble at a time, living one life. It rises through the top of the
         // melt, swells into a dome where it meets the surface, bursts and throws its spatter, and then the stretch rests before the
         // next. So every dome is a bubble seen coming up, and no bubble just ends at the top.
         const float STRETCH = 12.0;
@@ -60,7 +60,7 @@ public static class HotLiquidLook
         // How long a burst's spatter flies, in seconds: long enough for the fastest drop to fall back in.
         const float FLY = 1.1;
         // Where a stretch's bubble is in its life, if it has one in this life: seconds into the life (into), how long it rises (up)
-        // and swells (swell), and where along the surface it comes up (middle). Lava is thick, so the rise and swell are slow; the
+        // and swells (swell), and where along the surface it comes up (middle). It is thick, so the rise and swell are slow; the
         // timing is the stretch's own, and whether a life has a bubble and where it comes up is drawn once for the whole life, so a
         // bubble never comes or goes partway through.
         bool bubble_life(float lane, float time, out float into, out float up, out float swell, out float middle, out float which) {
@@ -168,7 +168,7 @@ public static class HotLiquidLook
         float column_deep(float x, float level) {
             return lowest_of(x) * look_tile_size - level;
         }
-        // Acid's bubbles, as the pull request #5233 has them: thin and quick, and all through it however deep. In lanes four pixels
+        // A thin one's bubbles, as the pull request #5233 has them: thin and quick, and all through it however deep. In lanes four pixels
         // wide, each lane is a track its bubbles rise up, evenly apart at its own speed, some of the track's places holding a bubble
         // and most not. Each bubble is born at its own depth in its column, some just under the surface and some down at the pool's
         // floor, and rises until it meets the room's rock or the surface, where it pops; one born under a ledge gathers under it, and
@@ -369,7 +369,7 @@ public static class HotLiquidLook
             }
             return 0.0;
         }
-        // Acid's fumes: some of its bubbles' pops (two big ones in five, a small one in twenty) give off a wisp where it broke, and
+        // A thin one's fumes: some of its bubbles' pops (two big ones in five, a small one in twenty) give off a wisp where it broke, and
         // every burp's burst a wisp two pixels across. How thick they are here, nought where none is. Measured from its level at rest
         // (rest), so the wisps do not jump with the wave.
         const float WISP_LIFE = 1.6;
@@ -417,9 +417,9 @@ public static class HotLiquidLook
         float bright_of(vec3 c) {
             return dot(c, vec3(0.3, 0.55, 0.15));
         }
-        // Lava at a point of the room (place), read from the screen at screen_uv, on the canvas at canvas_at, which moves by per for a
+        // A thick one at a point of the room (place), read from the screen at screen_uv, on the canvas at canvas_at, which moves by per for a
         // pixel of the game; its surface standing raised whole pixels over where it lies there. Clear where nothing of it is.
-        vec4 lava_at(vec2 place, vec2 screen_uv, vec2 canvas_at, vec2 per, float raised) {
+        vec4 thick_at(vec2 place, vec2 screen_uv, vec2 canvas_at, vec2 per, float raised) {
             float time = game_time;
             vec3 seen;
             // Worked out once a pixel of the game, at its middle, so the melt is drawn in the room's own pixels.
@@ -467,12 +467,12 @@ public static class HotLiquidLook
             }
             return vec4(seen, 1.0);
         }
-        // Acid there, as lava_at has lava; its fumes are see-through.
-        vec4 acid_at(vec2 place, vec2 screen_uv, vec2 canvas_at, vec2 per, float raised) {
+        // A thin one there, as thick_at has a thick one; its fumes are see-through.
+        vec4 thin_at(vec2 place, vec2 screen_uv, vec2 canvas_at, vec2 per, float raised) {
             float time = game_time;
             vec3 seen;
             float alpha = 1.0;
-            // Acid, drawn once a pixel of the game as lava is: its own colours drawn toward a sulphur yellow, where
+            // A thin one, drawn once a pixel of the game as lava is: its own colours drawn toward a sulphur yellow, where
             // they are added on bright.
             vec2 at = floor(place) + 0.5;
             vec3 sharp = mix(hot.rgb, vec3(1.0, 0.88, 0.18), 0.65);
@@ -578,8 +578,8 @@ public static class HotLiquidLook
         }
 
         """ + EffectNoise.WholeNoiseCode + LiquidCode.Code + LiquidStir.Code + Body + """
-        // Whether it is lava, or acid.
-        uniform bool lava = true;
+        // Whether it boils thick, or thin.
+        uniform bool boils_thick = true;
         // Where it lies in the room, and on the canvas, in the game's pixels: the canvas is what the screen is read by.
         varying vec2 world;
         varying vec2 canvas;
@@ -592,10 +592,10 @@ public static class HotLiquidLook
             vec2 per = vec2(dFdx(SCREEN_UV.x) / dFdx(canvas.x), dFdy(SCREEN_UV.y) / dFdy(canvas.y));
             // Its surface lies as the room's liquid does.
             vec4 drawn;
-            if (lava) {
-                drawn = lava_at(world, SCREEN_UV, canvas, per, 0.0);
+            if (boils_thick) {
+                drawn = thick_at(world, SCREEN_UV, canvas, per, 0.0);
             } else {
-                drawn = acid_at(world, SCREEN_UV, canvas, per, 0.0);
+                drawn = thin_at(world, SCREEN_UV, canvas, per, 0.0);
             }
             if (drawn.a <= 0.0) {
                 discard;

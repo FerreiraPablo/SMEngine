@@ -34,6 +34,27 @@ public sealed class ControllerInput(Options options)
         return FaceButtons.Resolve(options.ChosenLabels(IdOf(device)), FaceButtons.ReadByLetter, Godot.Input.GetJoyName(device));
     }
 
+    /// <summary><paramref name="device"/> as an update's input tells of it: its kind, and the family its name and the platform suggest for its face buttons.</summary>
+    /// <param name="device">Godot's number for the controller.</param>
+    public static ControllerUsed Used(int device) =>
+        new(IdOf(device), FaceButtons.Resolve(FaceLabels.Default, FaceButtons.ReadByLetter, Godot.Input.GetJoyName(device)));
+
+    /// <summary>
+    /// The family the face buttons of <paramref name="controller"/> are read as: what the player chose for its kind in
+    /// <paramref name="options"/>, or what its name and the platform suggested, as <see cref="LabelsOf(Options, int)"/> answers of
+    /// the controller it was made of.
+    /// </summary>
+    /// <param name="options">The player's options.</param>
+    /// <param name="controller">The controller, as an update's input told of it.</param>
+    /// <returns>A family, never <see cref="FaceLabels.Default"/>.</returns>
+    public static FaceLabels LabelsOf(Options options, ControllerUsed controller)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(controller);
+        FaceLabels chosen = options.ChosenLabels(controller.Kind);
+        return chosen == FaceLabels.Default ? controller.Suggested : chosen;
+    }
+
     /// <summary>Where <paramref name="device"/>'s axis <paramref name="axis"/> is: Godot's answer, through the device's layout where it has one.</summary>
     /// <param name="device">Godot's number for the controller.</param>
     /// <param name="axis">Godot's number for the axis.</param>

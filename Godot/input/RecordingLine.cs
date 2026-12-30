@@ -61,6 +61,14 @@ public sealed partial class RecordingLine
     /// </summary>
     public Dictionary<string, List<int>>? Pushes { get; set; }
 
+    /// <summary>
+    /// The controllers the player has (<see cref="InputSample.Devices"/>): under "held" the one held and under "played" the one played
+    /// on, each its kind's id and what its buttons are taken to be labelled (<see cref="FaceLabels"/>), one there is none of left
+    /// out; with <see cref="Held"/>, in an update they are not as they were in the update before, and none in one they are. A
+    /// recording made before they were written has none, and is played with no controller.
+    /// </summary>
+    public Dictionary<string, List<string>>? Controllers { get; set; }
+
     /// <summary>The scene of the room the player came into.</summary>
     public string? Room { get; set; }
 

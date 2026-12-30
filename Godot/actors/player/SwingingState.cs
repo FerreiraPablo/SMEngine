@@ -52,7 +52,7 @@ public partial class SwingingState : PlayerState
     public override void Enter(Player owner)
     {
         if (SwingOf(owner).InAir != true)
-            owner.Velocity = PixelVelocity.Zero;
+            owner.BeGivenSpeed(PixelVelocity.Zero);
     }
 
     /// <summary>Where a pose strikes for a player standing where <paramref name="owner"/> does, facing as they do.</summary>

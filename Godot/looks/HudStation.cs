@@ -2,7 +2,7 @@ using Engine.Mods;
 
 namespace Engine.Looks;
 
-/// <summary>A station of the room (<see cref="HudFacts"/>), in the room's pixels.</summary>
+/// <summary>A station of the room (what the HUD shows), in the room's pixels.</summary>
 /// <param name="Does">What it does once it has worked: saves the game, reveals the area's map, or refills what the player carries.</param>
 /// <param name="Refills">The amounts it fills, each by its name, as <c>rockets</c>; none for one that refills
 /// nothing.</param>

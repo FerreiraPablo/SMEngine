@@ -73,6 +73,7 @@ public sealed class FrameTimeline
                 Offset = step.Offset is { } own ? (offset.X + own.X, offset.Y + own.Y) : offset,
                 Turn = step.Turn is null ? turn : TurnOf(step.Turn),
                 Tilt = data.Tilt ?? 0,
+                Form = step.Form ?? "",
                 Pieces = step.Pieces is { } pieces ? [.. pieces.Select(piece => new TimelinePiece(piece.Picture, (piece.X, piece.Y), TurnOf(piece.Turn))
                 {
                     From = piece.From switch

@@ -19,12 +19,12 @@ public interface ISpeedReadings
     bool IsAtCap(Pixels dash, Pixels cap);
 
     /// <summary>
-    /// Whether a speed up or down reads as at least <paramref name="whole"/> whole pixels an update.
-    /// <paramref name="size"/> is the speed's size the way the player is held to be going
-    /// (<see cref="Player.HeldSpeedUpOrDown"/>), which is less than nothing once gravity has worn the speed of a
-    /// rise, or of a player adrift, past rest and they come down.
+    /// Whether a speed up or down reads as at least <paramref name="whole"/> whole pixels an update, for a player
+    /// on <paramref name="course"/>: gravity may have worn the speed of a rise, or of a player adrift, past rest, so
+    /// that they come down while their course is still upward.
     /// </summary>
-    /// <param name="size">The speed's size, in pixels an update.</param>
+    /// <param name="down">The speed downward, in pixels an update; less than nothing upward.</param>
+    /// <param name="course">The course the player is on, or came down on.</param>
     /// <param name="whole">The whole pixels it must read as.</param>
-    bool ReachesWhole(Pixels size, int whole);
+    bool ReachesWhole(Pixels down, Course course, int whole);
 }

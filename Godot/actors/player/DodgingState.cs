@@ -55,7 +55,7 @@ public partial class DodgingState : PlayerState, IUntouchable
     public override bool CanAttack => false;
 
     /// <inheritdoc/>
-    public override void Enter(Player owner) => owner.Velocity = PixelVelocity.Zero;
+    public override void Enter(Player owner) => owner.BeGivenSpeed(PixelVelocity.Zero);
 
     /// <inheritdoc/>
     public override PlayerState? Move(Player owner)

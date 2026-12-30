@@ -36,5 +36,8 @@ public sealed class MappedDevices(DeviceInputSource devices) : IInputSource
     }
 
     /// <inheritdoc/>
+    public DevicesUsed TakeDevices() => devices.TakeDevices();
+
+    /// <inheritdoc/>
     public void Feel(Rumble rumble) => devices.Feel(rumble);
 }

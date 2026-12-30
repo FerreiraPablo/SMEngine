@@ -143,17 +143,20 @@ public sealed class ImmediateSoundFlow : ISoundFlow
         }
     }
 
-    /// <summary>The music waiting takes its turn here when the update's mode says so; no sound ever waits. Each hold of a channel counts the update.</summary>
+    /// <summary>The music waiting takes its turn here when the update's mode says so; no sound ever waits. Each hold of a channel counts each turn the sounds get.</summary>
     public void CloseUpdate(ClosingSoundWork work)
     {
         OpenUpdate(work.MusicTurn);
-        foreach (string channel in _held.Keys.ToArray())
+        for (int turn = 0; turn < work.SoundTurns; turn++)
         {
-            (int left, int rank) = _held[channel];
-            if (left <= 1)
-                _held.Remove(channel);
-            else
-                _held[channel] = (left - 1, rank);
+            foreach (string channel in _held.Keys.ToArray())
+            {
+                (int left, int rank) = _held[channel];
+                if (left <= 1)
+                    _held.Remove(channel);
+                else
+                    _held[channel] = (left - 1, rank);
+            }
         }
     }
 

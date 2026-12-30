@@ -2,7 +2,7 @@ using Engine.Mods;
 
 namespace Engine.Looks;
 
-/// <summary>An escape's countdown as the HUD shows it (<see cref="HudFacts"/>).</summary>
+/// <summary>An escape's countdown as the HUD shows it (what the HUD shows).</summary>
 /// <param name="X">How far across its left edge is.</param>
 /// <param name="Y">How far down its top edge is.</param>
 /// <param name="Width">How wide it is.</param>

@@ -2,7 +2,7 @@ using Engine.Mods;
 
 namespace Engine.Looks;
 
-/// <summary>The name of the area, the station or the boss the player has come to, as it shows now (<see cref="HudFacts"/>).</summary>
+/// <summary>The name of the area, the station or the boss the player has come to, as it shows now (what the HUD shows).</summary>
 /// <param name="Lines">Its lines as they are now, a letter yet to settle a scrambled one or none; the line under a station's name last.</param>
 /// <param name="Rules">The rules each side of it, as far as they have drawn outward; none before they begin, or where there is no room for them.</param>
 /// <param name="RuleColour">The colour of its rules.</param>

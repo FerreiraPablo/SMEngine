@@ -56,7 +56,7 @@ public partial class DyingState : PlayerState
         if (_thrown is { } thrown)
             owner.GoOnThrown(thrown);
         else if (_movement is null)
-            owner.Velocity = PixelVelocity.Zero;
+            owner.BeGivenSpeed(PixelVelocity.Zero);
     }
 
     /// <summary>

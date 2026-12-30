@@ -29,4 +29,10 @@ public sealed record TimelineStep(string Picture, int Updates, IReadOnlyList<str
     /// picture. <see cref="Picture"/> is then the first of them.
     /// </summary>
     public IReadOnlyList<TimelinePiece>? Pieces { get; init; }
+
+    /// <summary>
+    /// The name of the form what shows this step is given by whatever draws it otherwise than by its picture; empty
+    /// where it is shown as its picture. The engine carries it and reads nothing of it.
+    /// </summary>
+    public string Form { get; init; } = "";
 }

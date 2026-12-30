@@ -150,7 +150,14 @@ public partial class ActorVisual : Node2D, Ui.IRecoloured
 
     /// <summary>Shows the picture at <paramref name="path"/>; empty shows nothing.</summary>
     /// <param name="path">The picture's path within the assets tree.</param>
-    public void Show(string path) => ShowAt(path, Vector2I.Zero, PictureTurn.None, tilt: 0, null);
+    public void Show(string path)
+    {
+        Form = "";
+        ShowAt(path, Vector2I.Zero, PictureTurn.None, tilt: 0, null);
+    }
+
+    /// <summary>The form named by the step it shows (<see cref="TimelineStep.Form"/>); empty where it shows a picture by itself.</summary>
+    public string Form { get; private set; } = "";
 
     /// <summary>Shows the picture at <paramref name="path"/> where a timeline's step puts it, <paramref name="stepOffset"/> from its own offset.</summary>
     /// <param name="path">The picture's path within the assets tree; empty for none.</param>
@@ -224,6 +231,7 @@ public partial class ActorVisual : Node2D, Ui.IRecoloured
     public void Show(TimelineStep step)
     {
         ArgumentNullException.ThrowIfNull(step);
+        Form = step.Form;
         ShowAt(step.Picture, new Vector2I(step.Offset.X, step.Offset.Y), step.Turn, step.Tilt, step.Pieces);
     }
 

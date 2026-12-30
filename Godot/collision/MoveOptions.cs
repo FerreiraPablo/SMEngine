@@ -105,4 +105,12 @@ public sealed record MoveOptions
     /// leaves by it, and an item's block to whoever takes the item.
     /// </summary>
     public bool StoppedByWaysOut { get; init; }
+
+    /// <summary>
+    /// What is asked each time the body has come to another pixel of a move tried at every pixel
+    /// (<see cref="WayTried.EveryPixel"/>), as it stands there: whether it carries on. Answered no, the move ends
+    /// with the body wherever the asking left it, told as ended so (<see cref="MoveResult.EndedWhenAsked"/>). A shot
+    /// meets what it comes upon so, a pixel at a time. Nothing is asked, when null.
+    /// </summary>
+    public Func<bool>? AtEachPixel { get; init; }
 }

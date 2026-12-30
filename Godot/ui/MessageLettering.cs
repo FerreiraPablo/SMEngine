@@ -139,7 +139,7 @@ public sealed class MessageLettering
         ArgumentNullException.ThrowIfNull(without);
         if (GameAction.Directions.Any(direction => direction.Name == input))
             return GlyphOf(input);
-        if (Controllers.Played is not int controller)
+        if (session.Devices.Played is not { } controller)
             return without();
         FaceLabels labels = ControllerInput.LabelsOf(session.Options, controller);
         IReadOnlyList<string> buttons = FaceButtons.MenuButton(new GameAction(input), labels) is { } menu ? [menu] : ButtonsOf(session, input);

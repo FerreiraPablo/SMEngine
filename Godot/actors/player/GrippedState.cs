@@ -18,7 +18,7 @@ public partial class GrippedState : PlayerState
     public override bool HoldsOffInterruptions => true;
 
     /// <inheritdoc/>
-    public override void Enter(Player owner) => owner.Velocity = PixelVelocity.Zero;
+    public override void Enter(Player owner) => owner.BeGivenSpeed(PixelVelocity.Zero);
 
     /// <inheritdoc/>
     public override PlayerState? Move(Player owner) => null;

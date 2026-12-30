@@ -29,7 +29,7 @@ public partial class UsingStationState : PlayerState
     /// <inheritdoc/>
     public override void Enter(Player owner)
     {
-        owner.Velocity = PixelVelocity.Zero;
+        owner.BeGivenSpeed(PixelVelocity.Zero);
         if (FacingOut)
             owner.TurnToFaceOut();
     }

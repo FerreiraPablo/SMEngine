@@ -57,7 +57,7 @@ public sealed class ShownViewChecks
         using var assets = new TempAssets();
         var cells = new RoomScrollCells();
         cells.Load(4, 1, [.. Enumerable.Repeat(ScreenScroll.Open, 4)], "", assets.Library);
-        var camera = new Camera(Standard.X, Standard.Y);
+        var camera = new Camera(Standard.X, Standard.Y) { ClosedScreenDrift = 2 };
         camera.EnterRoom(cells, 4, 1, ownSize: (900, 224));
         camera.Place(2000, 0);
         var shown = new ShownView(Standard);
@@ -264,7 +264,7 @@ public sealed class ShownViewChecks
         using var assets = new TempAssets();
         var cells = new RoomScrollCells();
         cells.Load(1, 1, [ScreenScroll.Open], "", assets.Library);
-        var camera = new Camera(Standard.X, Standard.Y);
+        var camera = new Camera(Standard.X, Standard.Y) { ClosedScreenDrift = 2 };
         camera.EnterRoom(cells, 1, 1);
         camera.Place(0, camera.LowerRest);
         int Bottom(bool againstBottom)
@@ -276,8 +276,8 @@ public sealed class ShownViewChecks
             return shown.RectOf(camera).Bottom;
         }
 
-        Expect.Equal(Camera.PlainScreen + 7, Bottom(againstBottom: false));
-        Expect.Equal(Camera.PlainScreen, Bottom(againstBottom: true));
+        Expect.Equal(256 + 7, Bottom(againstBottom: false));
+        Expect.Equal(256, Bottom(againstBottom: true));
     }
 
     /// <summary>
@@ -290,7 +290,7 @@ public sealed class ShownViewChecks
         using var assets = new TempAssets();
         var cells = new RoomScrollCells();
         cells.Load(1, 2, [ScreenScroll.Open, ScreenScroll.Open], "", assets.Library);
-        var camera = new Camera(Standard.X, Standard.Y);
+        var camera = new Camera(Standard.X, Standard.Y) { ClosedScreenDrift = 2 };
         camera.EnterRoom(cells, 1, 2);
         int Top(bool fromTop, int viewTop)
         {
@@ -320,7 +320,7 @@ public sealed class ShownViewChecks
         using var assets = new TempAssets();
         var cells = new RoomScrollCells();
         cells.Load(3, 2, [ScreenScroll.Open, ScreenScroll.Open, ScreenScroll.Open, ScreenScroll.Open, ScreenScroll.Closed, ScreenScroll.Closed], "", assets.Library);
-        var camera = new Camera(Standard.X, Standard.Y);
+        var camera = new Camera(Standard.X, Standard.Y) { ClosedScreenDrift = 2 };
         camera.EnterRoom(cells, 3, 2);
         camera.Place(0, 200);
         int Left(bool fromMiddle)
@@ -525,7 +525,7 @@ public sealed class ShownViewChecks
         using var assets = new TempAssets();
         var cells = new RoomScrollCells();
         cells.Load(1, 3, [ScreenScroll.Closed, ScreenScroll.Open, ScreenScroll.Closed], "", assets.Library);
-        var camera = new Camera(Standard.X, Standard.Y);
+        var camera = new Camera(Standard.X, Standard.Y) { ClosedScreenDrift = 2 };
         camera.EnterRoom(cells, 1, 3);
         camera.Place(0, 256 + camera.LowerRest);
         var shown = new ShownView(Standard);
@@ -546,7 +546,7 @@ public sealed class ShownViewChecks
         using var assets = new TempAssets();
         var cells = new RoomScrollCells();
         cells.Load(2, 3, [ScreenScroll.Closed, ScreenScroll.Closed, ScreenScroll.Open, ScreenScroll.Open, ScreenScroll.Closed, ScreenScroll.Open], "", assets.Library);
-        var camera = new Camera(Standard.X, Standard.Y);
+        var camera = new Camera(Standard.X, Standard.Y) { ClosedScreenDrift = 2 };
         camera.EnterRoom(cells, 2, 3);
         camera.Place(32, 256 + camera.LowerRest);
         var shown = new ShownView(Standard);
@@ -585,7 +585,7 @@ public sealed class ShownViewChecks
         var assets = new TempAssets();
         var cells = new RoomScrollCells();
         cells.Load(1, 2, [ScreenScroll.OpenAlignedToTop, ScreenScroll.Closed], "", assets.Library);
-        var camera = new Camera(Standard.X, Standard.Y);
+        var camera = new Camera(Standard.X, Standard.Y) { ClosedScreenDrift = 2 };
         camera.EnterRoom(cells, 1, 2);
         camera.Place(0, 0);
         var shown = new ShownView(Standard);
@@ -720,7 +720,7 @@ public sealed class ShownViewChecks
     {
         var cells = new RoomScrollCells();
         cells.Load(columns, rows, screens.Length > 0 ? screens : [.. Enumerable.Repeat(ScreenScroll.Open, columns * rows)], "", content);
-        var camera = new Camera(Standard.X, Standard.Y);
+        var camera = new Camera(Standard.X, Standard.Y) { ClosedScreenDrift = 2 };
         camera.EnterRoom(cells, columns, rows);
         camera.Place(left, 0);
         var shown = new ShownView(Standard);

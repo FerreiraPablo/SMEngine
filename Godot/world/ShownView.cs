@@ -92,7 +92,14 @@ public sealed class ShownView
     }
 
     /// <summary>The width and height of one screen of a room, in pixels: the camera's (<see cref="Camera.Screen"/>).</summary>
-    public int Screen { get; init; } = Camera.PlainScreen;
+    public int Screen
+    {
+        get => _screen ?? Standard.X;
+        init => _screen = value;
+    }
+
+    /// <summary>What <see cref="Screen"/> was given; null for the standard view's width.</summary>
+    private readonly int? _screen;
 
     /// <summary>How far in from the view's left edge the camera takes the screen that decides its way down (<see cref="Camera.CheckedAcrossIn"/>).</summary>
     public int CheckedAcrossIn { get; init; }

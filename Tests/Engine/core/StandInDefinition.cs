@@ -11,6 +11,12 @@ namespace Engine.Tests.Core;
 /// </summary>
 public partial class StandInDefinition : GameDefinition
 {
+    /// <summary>The stand-in's screen darkens in fifteen levels, as the checks count them.</summary>
+    public StandInDefinition() => ScreenDarknessLevels = 15;
+
+    /// <summary>The plain rules, but for the view's drift past a closed screen, which the checks count at two.</summary>
+    public override PlayRules PlayRules { get; } = new() { ClosedScreenDrift = 2 };
+
     /// <summary>The parts of looks' shaders it offers beside the engine's, for a check to give.</summary>
     public Dictionary<string, string> Pieces { get; } = [];
 

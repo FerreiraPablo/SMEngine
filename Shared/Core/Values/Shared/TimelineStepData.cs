@@ -29,4 +29,10 @@ public sealed partial class TimelineStepData
 
     /// <summary>The pictures of the parts of a thing drawn in parts, in place of one picture.</summary>
     public List<string>? Pictures { get; set; }
+
+    /// <summary>
+    /// The name of the form what shows this step is given by whatever draws it otherwise than by its picture; none
+    /// where it is shown as its picture. The engine carries it and reads nothing of it.
+    /// </summary>
+    public string? Form { get; set; }
 }

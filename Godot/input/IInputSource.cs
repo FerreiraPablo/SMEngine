@@ -48,6 +48,12 @@ public interface IInputSource
     IReadOnlyDictionary<string, Push> TakePushes(ControlSchemes schemes) => InputSample.NoPushes;
 
     /// <summary>
+    /// The controllers the player has now (<see cref="DevicesUsed"/>); none for a source with no device in the player's hands, as
+    /// a demo or a scripted run has none.
+    /// </summary>
+    DevicesUsed TakeDevices() => DevicesUsed.None;
+
+    /// <summary>
     /// Has the player feel <paramref name="rumble"/> on the device their inputs come from, in place of whatever rumble
     /// is felt there; nothing for a source with no device in the player's hands, as a recording played has none.
     /// </summary>

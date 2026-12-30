@@ -23,51 +23,8 @@ namespace Engine.Core;
 [GlobalClass]
 public abstract partial class GameDefinition : Resource
 {
-    /// <summary>The names of the intents this game adds to the engine's own (<see cref="Engine.Input.GameAction"/>).</summary>
-    [Export]
-    public string[] Actions { get; set; } = [];
-
-    /// <summary>
-    /// The buttons this game's own controls are bound to until the player chooses otherwise, by the control's name
-    /// and written as <see cref="Options"/> writes bindings. A control is a button of the game's own controller; an
-    /// action the game puts on none of them is on its own, of the action's name. Plainly none, every action on its own.
-    /// </summary>
-    public virtual Dictionary<string, List<string>> StandardBindings => [];
-
-    /// <summary>Every intent there is: the engine's own and this game's.</summary>
-    public IReadOnlyList<Engine.Input.GameAction> AllActions =>
-        [.. Engine.Input.GameAction.Standard, .. Actions.Select(name => new Engine.Input.GameAction(name))];
-
-    /// <summary>
-    /// What the game's schemes tell its player beside the intents, which only their settling gives (<see cref="Engine.Input.ControlScheme.Settle"/>):
-    /// no intent, so that a mod may declare none of the name, and its code is told of none. Plainly none.
-    /// </summary>
-    public virtual IReadOnlySet<Engine.Input.GameAction> Commands => new HashSet<Engine.Input.GameAction>();
-
-    /// <summary>The plain control scheme: each of the game's intents answered by an input of its own name.</summary>
-    private Engine.Input.ControlScheme PlainScheme => _plainScheme ??= new Engine.Input.DirectScheme(
-        "plain", [.. AllActions.Select(action => new Engine.Input.SchemeInput(action.Name, action.Name, []))]);
-
-    private Engine.Input.ControlScheme? _plainScheme;
-
     /// <summary>The scenes of a game that tells none by its scene.</summary>
     private static readonly IReadOnlySet<string> NoScenes = new HashSet<string>();
-
-    /// <summary>
-    /// The control scheme <paramref name="session"/> is played with until the player chooses another, which is the game's
-    /// own and on its own controls. Plainly one that answers each intent by an input of its own name, as the scheme of
-    /// play and the menus' plainly are too.
-    /// </summary>
-    public virtual Engine.Input.ControlScheme FirstScheme(GameSession session) => PlainScheme;
-
-    /// <summary>The control scheme play goes by now, as the player chose it: asked each update.</summary>
-    public virtual Engine.Input.ControlScheme SchemeOfPlay(GameSession session) => PlainScheme;
-
-    /// <summary>The menus' own control scheme, which is read beside the one of play.</summary>
-    public virtual Engine.Input.ControlScheme MenuScheme => PlainScheme;
-
-    /// <summary>Makes the mode a new session starts in: the screen the game starts on.</summary>
-    public abstract GameMode CreateFirstMode();
 
     /// <summary>The scene of the player. Its root is a <see cref="Player"/>.</summary>
     [Export]
@@ -335,42 +292,6 @@ public abstract partial class GameDefinition : Resource
     public string MusicFolder { get; set; } = "music";
 
     /// <summary>
-    /// Makes the mode laid over play for a pause: one the player asked for by their input, or one something of the
-    /// room asked for (<see cref="GameSession.RequestPause"/>), as <paramref name="askedBy"/> says. Plainly a
-    /// <see cref="PausedMode"/>, which holds play until the pause is pressed again.
-    /// </summary>
-    public virtual GameMode CreatePauseMode(PlayingMode playing, PauseAsker askedBy) => new PausedMode(playing);
-
-    /// <summary>
-    /// Whether the pause may be asked for on this update of play in <paramref name="room"/>, over and above what play
-    /// itself asks of the player.
-    /// </summary>
-    public virtual bool PauseMayBeAsked(GameSession session, World.Room room) => true;
-
-    /// <summary>
-    /// Makes the mode a new game begins in, for <paramref name="session"/>: play in the first room, or whatever the game
-    /// shows first.
-    /// </summary>
-    /// <param name="session">The session, its progress and its player begun afresh.</param>
-    public abstract GameMode CreateModeForNewGame(GameSession session);
-
-    /// <summary>
-    /// Whether the game is shown finely: a thing whose place has a part of a pixel is drawn there, between the pixels
-    /// of the standard screen, on a window that shows each of them as several of its own; the room scrolls so too; and
-    /// where the screen is drawn more often than play is updated, what is in the room is drawn between its places of
-    /// the last two updates. Tiles keep to whole pixels of the room, and the HUD and the screens to whole pixels of
-    /// the display. Plainly not: everything is shown at the whole pixel its place lies in, once an update. It is
-    /// presentation alone: play is updated as often, and to the same places, either way, and reads nothing shown.
-    /// </summary>
-    public virtual bool ShowsFinely => false;
-
-    /// <summary>
-    /// Whether play goes by all the display shows, not the camera's view alone (<see cref="GameSession.PlayView"/>):
-    /// asked each time the view of play is, so it holds from the very update it changes.
-    /// </summary>
-    public virtual bool PlaysByDisplay(GameSession session) => false;
-
-    /// <summary>
     /// The forms a player's own track for a piece of music may be in, beside a WAV file, which the library reads
     /// itself (<see cref="PlayersTrackForm"/>). Plainly none.
     /// </summary>
@@ -382,14 +303,6 @@ public abstract partial class GameDefinition : Resource
     /// (<see cref="PlayerFiles"/>). Asked once, as the game starts.
     /// </summary>
     public virtual string? PlayerFilesFolder => null;
-
-    /// <summary>
-    /// What the game does in place of play when <paramref name="arguments"/>, those it was started with, ask for a
-    /// step of its own, as a launcher may of a game it installs: the program's exit code, or null, plainly, to play.
-    /// </summary>
-    /// <param name="arguments">The game's own arguments, without Godot's.</param>
-    /// <param name="settings">The player's settings, as kept from an earlier time.</param>
-    public virtual int? StepInPlaceOfPlay(IReadOnlyList<string> arguments, IConfiguration settings) => null;
 
     /// <summary>The project's setting that names the folder a game's assets are built into, where the game says nothing else (<see cref="Assets"/>).</summary>
     public const string AssetsFolderSetting = "engine/assets_folder";
@@ -415,15 +328,6 @@ public abstract partial class GameDefinition : Resource
             throw new InvalidOperationException($"The project setting \"{GameLoop.GameDefinitionSetting}\" names no game definition.");
         return Godot.ResourceLoader.Load<GameDefinition>(path) ?? throw new InvalidOperationException($"\"{path}\" is not a game definition.");
     }
-
-    /// <summary>
-    /// What the game shows before it is prepared to be played, where it has something of its own to do first: the loop
-    /// adds the node it gives, and the node calls <paramref name="then"/>, once, on the main thread, when it is done and
-    /// has taken itself away. Plainly none, and the start goes on at once.
-    /// </summary>
-    /// <param name="settings">The player's settings, as kept from an earlier time.</param>
-    /// <param name="then">Goes on with the start. It is called only by a node given, never where there is none.</param>
-    public virtual Godot.Node? SetupBeforePlay(IConfiguration settings, Action then) => null;
 
     /// <summary>
     /// The small rules of play that could go another way than the plain one (<see cref="Core.PlayRules"/>): plainly
@@ -452,59 +356,6 @@ public abstract partial class GameDefinition : Resource
     }
 
     /// <summary>
-    /// Whether the rumbles gameplay asks for are felt (<see cref="SoundRequests.RequestRumble"/>): asked each update, as one
-    /// starts. One that starts while they are not is not felt at all. Plainly as the player's HAPTICS has it.
-    /// </summary>
-    public virtual bool FeelsRumbles(GameSession session)
-    {
-        ArgumentNullException.ThrowIfNull(session);
-        return new Settings.StandardSettings(session.Configuration).Haptics;
-    }
-
-    /// <summary>
-    /// Whether a sound made by something in the room is heard from its side of the display (<see cref="Audio.AudioDirector"/>),
-    /// or every sound as it is: asked each update. Plainly as the player's STEREO has it.
-    /// </summary>
-    public virtual bool PlacesSounds(GameSession session)
-    {
-        ArgumentNullException.ThrowIfNull(session);
-        return new Settings.StandardSettings(session.Configuration).Stereo;
-    }
-
-    /// <summary>
-    /// Whether the file at <paramref name="path"/> in a mod, by its place in the assets tree, is only look or sound: a mod
-    /// of nothing else is laid over the assets even while play is held to the game's own (<see cref="HoldsPlayToItsOwn"/>,
-    /// #4860). Plainly no file is: a game that holds play to its own says which are.
-    /// </summary>
-    public virtual bool IsLookOrSound(string path) => false;
-
-    /// <summary>
-    /// Whether the display is as the condition named <paramref name="condition"/> asks, as the player has it now: what a look
-    /// is shown by (#5311). Plainly the conditions every game has (<see cref="Looks.DisplayConditions"/>: its lighting, its
-    /// effects in depth, SOFT FLASHES); a game answers those of its own names (its motion, its HUD) and leaves the rest to this.
-    /// </summary>
-    /// <param name="session">The session shown, whose configuration holds the player's choices.</param>
-    /// <param name="condition">The condition, by its name.</param>
-    /// <exception cref="ArgumentException">The game has no such condition.</exception>
-    public virtual bool DisplayShows(GameSession session, string condition)
-    {
-        ArgumentNullException.ThrowIfNull(session);
-        return condition switch
-        {
-            Looks.DisplayConditions.Lighting => session.Light.Shows(World.Look.Lighting),
-            Looks.DisplayConditions.Effects3D => session.Light.Shows(World.Look.InDepth),
-            Looks.DisplayConditions.SoftFlashes => new Settings.StandardSettings(session.Configuration).SoftFlashes,
-            _ => throw new ArgumentException($"\"{condition}\" is no condition of the display a look may ask of."),
-        };
-    }
-
-    /// <summary>
-    /// Whether play is held to the game's own now: the mods that change play are not laid over the assets while it is
-    /// (#4860). Asked as the session begins, before its first mode, and whenever the mods are laid again.
-    /// </summary>
-    public virtual bool HoldsPlayToItsOwn(GameSession session) => false;
-
-    /// <summary>
     /// The window the game is shown in on a computer: its size, and whether it fills the screen in place of it, the
     /// picture then the one a window of that size shows, at the largest whole scale the screen holds it. Asked
     /// each update by the game's own start alone (<see cref="GameLoop"/>), which sets the window as it changes; a
@@ -517,92 +368,17 @@ public abstract partial class GameDefinition : Resource
         return (GameSession.StandardScreen, new Settings.StandardSettings(session.Configuration).FullScreen);
     }
 
-    /// <summary>
-    /// Switches between filling the screen and a window, as the player asks by F11 or Alt+Enter on a computer (#4920):
-    /// <see cref="DisplayWindow"/> then answers the other, kept for the next start. Plainly the player's FULL SCREEN is
-    /// switched and kept.
-    /// </summary>
-    public virtual void SwitchFullScreen(GameSession session)
-    {
-        ArgumentNullException.ThrowIfNull(session);
-        var settings = new Settings.StandardSettings(session.Configuration);
-        settings.FullScreen = !settings.FullScreen;
-        session.Options.Save();
-    }
-
-    /// <summary>
-    /// The renderer the game is drawn with, as <paramref name="configuration"/> chooses it: one of
-    /// <see cref="Renderer.Offered"/>, or none for the machine's own (<see cref="Renderer.ForMachine"/>). Asked by the
-    /// game's own start alone, where the renderer is chosen in the game (<see cref="Renderer.AreChosen"/>): as it starts,
-    /// when it starts again with a renderer that has changed, and each update, the game being drawn with one chosen
-    /// then from its next start. Plainly the player's RENDERER.
-    /// </summary>
-    public virtual Renderer? ChosenRenderer(IConfiguration configuration) => new Settings.StandardSettings(configuration).ChosenRenderer;
-
-    /// <summary>The filter the game's picture is shown through, or none to show it as it is: asked each update.</summary>
-    public virtual PictureFilter? FiltersPicture(GameSession session) => null;
-
-    /// <summary>
-    /// The picture shown over the game's picture as it is, after its filter (<see cref="GamePicture.Over"/>), or none:
-    /// asked each update. Plainly, the picture of its own that the HUD of the play under way is drawn in, where it has one
-    /// (<see cref="Ui.GameHud.OwnPicture"/>).
-    /// </summary>
-    public virtual Texture2D? ShownOverPicture(GameSession session) => session.HudOfPlay?.OwnPicture;
-
-    /// <summary>
-    /// Called as Godot's rendering context was lost, with everything in it, drawing the session's picture, just before
-    /// the program starts again (#4934): the game keeps what it needs so as not to draw the same again.
-    /// </summary>
-    public virtual void ContextLost(GameSession session)
-    {
-    }
-
     /// <summary>How the collection of an item of <paramref name="type"/> is heard and how long its message holds: asked as each is collected.</summary>
     public virtual ItemAnnouncement AnnouncesItem(GameSession session, ItemType type) => ItemAnnouncement.Of(type);
-
-    /// <summary>
-    /// What the control schemes are given of the player of <paramref name="session"/> as they stand now (#5254): asked as
-    /// each update's input is read, and as the player's update begins.
-    /// </summary>
-    public virtual Engine.Input.SchemeSituation SituationOf(GameSession session) => Engine.Input.SchemeSituation.None;
 
     /// <summary>Whether a message box whose style cuts off the sounds playing as it opens does so: asked as each opens.</summary>
     public virtual bool MessagesCutSoundsOff(GameSession session) => true;
 
     /// <summary>
-    /// Makes the mode that plays the player's death. It takes control on the update the player begins to die, and is
-    /// given the play it takes over from, which it may go on playing beneath itself. Plainly a <see cref="LoadingMode"/>:
-    /// play is taken up from what is saved, or from the beginning.
-    /// </summary>
-    public virtual GameMode CreateDeathMode(PlayingMode playing) => new LoadingMode();
-
-    /// <summary>The scene of what is shown over play. Its root is a <see cref="GameHud"/>. None for a game that shows nothing.</summary>
-    [Export]
-    public PackedScene? Hud { get; set; }
-
-    /// <summary>Makes what is shown over play, or null when the game shows nothing.</summary>
-    /// <exception cref="InvalidOperationException">The scene's root is not a HUD.</exception>
-    public virtual GameHud? CreateHud()
-    {
-        if (Hud is null)
-            return null;
-        Node root = Hud.Instantiate();
-        return root as GameHud
-            ?? throw new InvalidOperationException($"The HUD scene's root is a {root.GetType().Name}, not a GameHud.");
-    }
-
-    /// <summary>
     /// The width and height of one screen of a room, in pixels: the grid a room's screens are opened and closed to the
     /// view by (<see cref="World.Camera"/>).
     /// </summary>
-    public virtual int ScreenSize => World.Camera.PlainScreen;
-
-    /// <summary>
-    /// How many pixels short of a screen's bottom the view's bottom comes to rest in a screen that does not align the
-    /// view to its top. None, plainly.
-    /// </summary>
-    [Export]
-    public int ViewRestsShortBy { get; set; }
+    public virtual int ScreenSize => GameSession.StandardScreen.X;
 
     /// <summary>
     /// Whether the view is kept inside each room's own rectangle, its terrain's width and height, and not by the
@@ -629,13 +405,9 @@ public abstract partial class GameDefinition : Resource
     [Export]
     public bool JoinsRoomsByPlace { get; set; }
 
-    /// <summary>How many pixels more than its speed the view drifts each update out of, or back from, a screen closed to it.</summary>
+    /// <summary>How many levels the screen beneath play goes from fully lit to black in (<see cref="Ui.ScreenDarkness"/>). One, plainly: lit or black.</summary>
     [Export]
-    public int ClosedScreenDrift { get; set; } = 2;
-
-    /// <summary>How many levels the screen beneath play goes from fully lit to black in (<see cref="Ui.ScreenDarkness"/>).</summary>
-    [Export]
-    public int ScreenDarknessLevels { get; set; } = 15;
+    public int ScreenDarknessLevels { get; set; } = 1;
 
     /// <summary>
     /// How an enemy's moves are tried against the room's blocks, where the enemy does not say (<see cref="Actors.Enemy.Moves"/>):
@@ -763,84 +535,11 @@ public abstract partial class GameDefinition : Resource
     public virtual int DamageToEnemies(GameSession session, Hit hit) =>
         DifficultyOf(session) is { } difficulty ? difficulty.Dealt(hit) : hit.Damage;
 
-    /// <summary>How many updates the session's clock counts before it comes round to zero; nothing for a clock that never does.</summary>
-    [Export]
-    public int ClockPeriod { get; set; }
-
-    /// <summary>How many updates the clock's short count counts before it comes round to zero; nothing for one that never does.</summary>
-    [Export]
-    public int ShortClockPeriod { get; set; }
-
-    /// <summary>
-    /// How many updates of an enemy's hurt flash are still to come when the hurt stops holding its behaviour. None:
-    /// the hurt lasts as long as the flash.
-    /// </summary>
-    [Export]
-    public int EnemyHurtEndsAtFlashLeft { get; set; }
-
-    /// <summary>
-    /// The side, in pixels, of the squares of a room, counted from its top left corner, in which a shot of the
-    /// player's and a shot of the enemies' must both stand to meet, whatever their sizes.
-    /// </summary>
-    [Export]
-    public int ShotMeetingSquare { get; set; }
-
-    /// <summary>
-    /// How many updates the place of a spent drop goes on being held, by something that shows nothing: a pickup
-    /// taken or run out, a drop that came to nothing. What takes a destroyed thing's place arrives as it ends.
-    /// </summary>
-    [Export]
-    public int SpentDropUpdates { get; set; }
-
-    /// <summary>
-    /// For how many updates in turn a hurt enemy shows its flash and then its own look, by the enemies' passes
-    /// counted with the one it is drawn after, which every enemy shares. None: the flash shows on every update it runs.
-    /// </summary>
-    [Export]
-    public int EnemyFlashUpdatesEachWay { get; set; }
-
-    /// <summary>
-    /// How many updates of a freeze are left when a frozen enemy's look stops showing steadily and begins to blink,
-    /// and for how many updates in turn it then shows its frozen look and its own. No updates each way: it never
-    /// blinks.
-    /// </summary>
-    [Export]
-    public int FrozenLookSteadyUpdates { get; set; }
-
-    /// <inheritdoc cref="FrozenLookSteadyUpdates"/>
-    [Export]
-    public int FrozenLookBlinkUpdatesEachWay { get; set; }
-
-    /// <summary>
-    /// For how many updates an enemy is shown shaken (<see cref="Engine.Actors.Enemy.ShakeFor"/>) by a shake of the
-    /// room that reaches what its enemies have launched (<see cref="Engine.World.Earthquake.ThrowsThings"/>): each
-    /// update such a shake throws the room, every enemy that took its turn has its own shake started over at this
-    /// length, once it has been shown. The enemies themselves are never thrown by the shake's own distance.
-    /// </summary>
-    [Export]
-    public int ShakenEnemyShows { get; set; }
-
     /// <summary>
     /// Whether a status an enemy is in still lasts, apart from its time: a game may have something that ends a
     /// status early. Each enemy in a status asks on its turn. Plainly it lasts its time.
     /// </summary>
     public virtual bool StatusLasts(GameSession session, string status) => true;
-
-    /// <summary>
-    /// Makes what keeps how each screen of the room being played lets the view in, for <paramref name="session"/>.
-    /// Plainly a <see cref="RoomScrollCells"/>, which keeps the room's own screens and nothing else.
-    /// </summary>
-    public virtual IScrollCells CreateScrollCells(GameSession session) => new RoomScrollCells();
-
-    /// <summary>
-    /// Makes what decides how the sounds and music asked for come to be heard, which may read the game's data from
-    /// <paramref name="content"/>. Plainly an <see cref="ImmediateSoundFlow"/>, which lets every sound in at once.
-    /// </summary>
-    public virtual ISoundFlow CreateSoundFlow(ContentLibrary content)
-    {
-        ArgumentNullException.ThrowIfNull(content);
-        return new ImmediateSoundFlow(SoundRulesFile.Length == 0 ? null : content.Data<SoundRulesValues>(SoundRulesFile));
-    }
 
     /// <summary>
     /// The data file of the rules the plain way with sound goes by (<see cref="SoundRulesValues"/>): which sounds hold
@@ -852,15 +551,6 @@ public abstract partial class GameDefinition : Resource
     public string SoundRulesFile { get; set; } = "";
 
     /// <summary>
-    /// Makes the mode that takes the player from the room being played through <paramref name="exit"/> to the room it
-    /// leads to, and hands play back there. The engine notices the player in a way out and knows where it leads and
-    /// where they arrive; how a game passes between its rooms is the game's own. Plainly a <see cref="RoomPassageMode"/>:
-    /// a cut to the room it leads to. The engine has two more a game may make here: a fade
-    /// (<see cref="FadePassageMode"/>) and a scroll from the one room into the other (<see cref="ScrollPassageMode"/>).
-    /// </summary>
-    public virtual GameMode CreateRoomTransition(PlayingMode playing, RoomExit exit) => new RoomPassageMode(playing, exit);
-
-    /// <summary>
     /// A part of a conversation has told the game <paramref name="word"/> as it ended (<see cref="World.ConversationPart.Tells"/>):
     /// the game does what is its own to do for it, and may give the mode that takes control once the conversation is
     /// over in place of play, as its shop's screen, which hands back to <paramref name="playing"/> itself. Plainly
@@ -870,72 +560,6 @@ public abstract partial class GameDefinition : Resource
     /// <param name="word">The word the part tells.</param>
     /// <returns>The mode that takes control as the conversation ends; null for play.</returns>
     public virtual GameMode? ConversationTold(PlayingMode playing, string word) => null;
-
-    /// <summary>Other mods were laid over the assets: what the game keeps of its own that it read from them is taken up again, and what is shown is shown from them.</summary>
-    public virtual void TakeUpMods(GameSession session)
-    {
-    }
-
-    /// <summary>
-    /// Makes the mode that tells the player of <paramref name="failure"/>, which stopped play, and goes on to the title or
-    /// the mods from there (#4974). Plainly the game has no screen for it, and ends with the failure.
-    /// </summary>
-    /// <param name="session">The game that was stopped.</param>
-    /// <param name="failure">What went wrong, in which mod.</param>
-    /// <exception cref="ModException">The game has no screen that tells of a mod's failure.</exception>
-    public virtual GameMode CreateModFailureMode(GameSession session, ModFailure failure) => throw new ModException(failure);
-
-    /// <summary>Adds the session-long services of this game's to a session being made, one of each, in the order they are stepped in.</summary>
-    /// <param name="services">The session's services, the engine's own in it already.</param>
-    public virtual void AddServices(SessionServices services)
-    {
-    }
-
-    /// <summary>Makes the session's player.</summary>
-    /// <exception cref="InvalidOperationException">No player scene is set, or its root is not a player.</exception>
-    public virtual Player CreatePlayer()
-    {
-        PackedScene scene = PlayerScene ?? throw new InvalidOperationException("The game definition names no player scene.");
-        Node root = scene.Instantiate();
-        return root as Player
-            ?? throw new InvalidOperationException($"The player scene's root is a {root.GetType().Name}, not a Player.");
-    }
-
-    /// <summary>
-    /// Makes the room whose file is <paramref name="path"/>, as <paramref name="content"/> gives it (<see cref="RoomBuilder"/>).
-    /// </summary>
-    /// <param name="path">The room's file, by its path in the assets tree.</param>
-    /// <param name="content">The library its file and all it names are read from.</param>
-    /// <returns>The room, set up from its file and entered by nobody yet.</returns>
-    /// <exception cref="ContentException">There is no such file, or it cannot be built.</exception>
-    public virtual Room CreateRoom(string path, ContentLibrary content)
-    {
-        return new RoomBuilder(content, AllPlacedKinds).Build(path);
-    }
-
-    /// <summary>What the world's index takes of the room whose file is <paramref name="path"/>, read from the file as <paramref name="content"/> gives it.</summary>
-    /// <param name="path">The room's file, by its path in the assets tree; nothing in the room is made.</param>
-    /// <param name="content">The library its file is read from.</param>
-    /// <exception cref="ContentException">There is no such file, or it cannot be read.</exception>
-    public virtual RoomOutline OutlineOf(string path, ContentLibrary content) => RoomOutline.Read(path, content, this);
-
-    /// <summary>
-    /// Makes the sequence a new session's random numbers come from. Plainly a <see cref="PlainRandomSequence"/>, the
-    /// same numbers every session.
-    /// </summary>
-    public virtual IRandomSequence CreateRandomSequence() => new PlainRandomSequence(1);
-
-    /// <summary>
-    /// Makes the way the player's speed is read against its limits. Plainly one number compared with another
-    /// (<see cref="PlainSpeedReadings"/>).
-    /// </summary>
-    public virtual ISpeedReadings CreateSpeedReadings() => new PlainSpeedReadings();
-
-    /// <summary>
-    /// Makes the way the player's body is read for the blocks it is in. Plainly its feet, its middle and its head
-    /// (<see cref="PlainBodyReadings"/>).
-    /// </summary>
-    public virtual IBodyReadings CreateBodyReadings() => new PlainBodyReadings();
 
     /// <summary>
     /// How the player's body is moved through a room on this update of <paramref name="session"/>, given

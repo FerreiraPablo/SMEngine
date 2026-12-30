@@ -75,11 +75,11 @@ public abstract partial class Player
             : intent;
     }
 
-    /// <summary>The player's speed across and down, an update.</summary>
+    /// <summary>The player's speed across and down, an update. Set, it settles their course up or down too (<see cref="BeGivenSpeed"/>).</summary>
     protected virtual PixelVelocity Speed
     {
         get => Velocity;
-        set => Velocity = value;
+        set => BeGivenSpeed(value);
     }
 
     /// <summary>Moves the player across by <paramref name="distance"/> as far as the room lets them, and says whether it stopped them: for a state of code's.</summary>

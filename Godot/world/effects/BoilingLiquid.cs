@@ -12,11 +12,11 @@ namespace Engine.World.Effects;
 /// liquid that boils, in the colours of its own pictures (<see cref="Liquid"/>, which it draws in place of and follows: the liquid,
 /// its level and its moving stay the room's).
 /// <list type="bullet">
-/// <item>Lava is thick molten rock: its own colour added over what lies behind it, so what is under its surface (the
+/// <item>A thick one, as lava is, is molten rock: its own colour added over what lies behind it, so what is under its surface (the
 /// player wading in it) shows through, its top glowing in dithered bands of heat. Its surface lies
 /// nearly still, too thick to wave, stirring only in a small, slow swell: its bubbles break it, each rising bright through its top, swelling
 /// into a dome and bursting, flinging glowing droplets up that arc and fall back.</item>
-/// <item>Acid is a thin, restless, caustic liquid: what lies behind it seen through it, clear at its top and thickening to a dithered
+/// <item>A thin one, as acid is, is a restless, caustic liquid: what lies behind it seen through it, clear at its top and thickening to a dithered
 /// green murk, small bubbles rising fast through it until they meet the room's rock or the surface, where they pop, hiss and give off
 /// wisps of fume, and a fizz pouring off the player while it hurts them.</item>
 /// </list>
@@ -52,8 +52,8 @@ public partial class BoilingLiquid : Node2D, IPlaced, Engine.Looks.IOnlyLook, En
     /// <summary>The uniform of the liquid's brightest colour.</summary>
     private static readonly StringName HotUniform = "hot";
 
-    /// <summary>The uniform of whether it is lava, or acid.</summary>
-    private static readonly StringName LavaUniform = "lava";
+    /// <summary>The uniform of whether it boils thick, or thin.</summary>
+    private static readonly StringName ThickUniform = "boils_thick";
 
     /// <summary>The uniform of how far down the room its surface is, in pixels.</summary>
     private static readonly StringName SurfaceUniform = "surface";
@@ -90,7 +90,7 @@ public partial class BoilingLiquid : Node2D, IPlaced, Engine.Looks.IOnlyLook, En
     private ShaderMaterial? _look;
 
     /// <summary>Whether the liquid boils thick, as lava, or thin, as acid (<see cref="LiquidType.Boils"/>); known once its colours are taken.</summary>
-    private bool _isLava;
+    private bool _boilsThick;
 
     /// <summary>The lamps along its surface, standing where the room's own pixels put them, so they do not slide with the view.</summary>
     private readonly List<PointLight2D> _lamps = [];
@@ -122,14 +122,14 @@ public partial class BoilingLiquid : Node2D, IPlaced, Engine.Looks.IOnlyLook, En
     /// <summary>The columns its lamps were placed for: from the first, up to the second.</summary>
     private int _placedFrom, _placedTo;
 
-    /// <summary>The colour of its light: its brightest colour, acid's turned halfway toward <see cref="AcidGreen"/>.</summary>
+    /// <summary>The colour of its light: its brightest colour, acid's turned halfway toward <see cref="ThinGreen"/>.</summary>
     private Color _lightColour;
 
     /// <summary>The sickly green acid's light is turned toward.</summary>
-    private static readonly Color AcidGreen = new(0.62f, 0.78f, 0.16f);
+    private static readonly Color ThinGreen = new(0.62f, 0.78f, 0.16f);
 
     /// <summary>How strong a lamp over lava is, and one over acid.</summary>
-    private const float LavaLamp = 0.62f, AcidLamp = 0.5f;
+    private const float ThickLamp = 0.62f, ThinLamp = 0.5f;
 
     /// <summary>The name a look takes the place of its lamps by, after <c>load_</c>.</summary>
     public const string LampsLookName = "liquid_lamps";
@@ -259,7 +259,7 @@ public partial class BoilingLiquid : Node2D, IPlaced, Engine.Looks.IOnlyLook, En
     {
         if (_room is not { } room || signal.IsCue)
             return;
-        if (!_isLava && signal is { Name: Engine.Looks.LookSignals.PlayerBurned, Facts: Engine.Looks.BurnFacts burn } && burn.Source == _liquid?.Type.Name)
+        if (!_boilsThick && signal is { Name: Engine.Looks.LookSignals.PlayerBurned, Facts: Engine.Looks.BurnFacts burn } && burn.Source == _liquid?.Type.Name)
             _burnedAt = room.PlayedUpdates;
         else if (signal.Name is Engine.Looks.LookSignals.PlayerEnteredLiquid or Engine.Looks.LookSignals.PlayerLeftLiquid && ReferenceEquals(room.Liquid, _liquid))
             _stir?.Crossed(signal.Name == Engine.Looks.LookSignals.PlayerEnteredLiquid, room.PlaySeconds);
@@ -288,7 +288,7 @@ public partial class BoilingLiquid : Node2D, IPlaced, Engine.Looks.IOnlyLook, En
         _drewLiquid = true;
         look.SetShaderParameter(SurfaceUniform, liquid.Surface.Whole);
         look.SetShaderParameter(SurfacedUniform, liquid.Surface.Whole > room.Terrain.TileSize ? 1f : 0f);
-        if (!_isLava)
+        if (!_boilsThick)
         {
             PixelRect body = room.Player.BodyRect;
             look.SetShaderParameter(PlayerUniform, new Vector4(body.Left, body.Top, body.Right, body.Bottom));
@@ -326,7 +326,7 @@ public partial class BoilingLiquid : Node2D, IPlaced, Engine.Looks.IOnlyLook, En
         // Its colours, once the liquid is set up, are this one's.
         if (look.GetShaderParameter(BodyUniform).VariantType == Variant.Type.Nil)
         {
-            _isLava = liquid.Type.Boils switch
+            _boilsThick = liquid.Type.Boils switch
             {
                 Boiling.Thick => true,
                 Boiling.Thin => false,
@@ -336,11 +336,11 @@ public partial class BoilingLiquid : Node2D, IPlaced, Engine.Looks.IOnlyLook, En
             (Color body, Color hot) = ColoursOf(room.PlainContent.DrawnWith(room.Terrain.Graphics).LoadTexture(own.Steps[0].Picture));
             look.SetShaderParameter(BodyUniform, body);
             look.SetShaderParameter(HotUniform, hot);
-            look.SetShaderParameter(LavaUniform, _isLava);
-            _stir = new LiquidStir(_isLava ? LiquidStir.Thick : LiquidStir.Thin, way: null);
+            look.SetShaderParameter(ThickUniform, _boilsThick);
+            _stir = new LiquidStir(_boilsThick ? LiquidStir.Thick : LiquidStir.Thin, way: null);
             ((Engine.Looks.SeenLiquid)liquid.Seen).Stirred = _stir;
             _stir.Begin(look);
-            _lightColour = _isLava ? hot : hot.Lerp(AcidGreen, 0.5f);
+            _lightColour = _boilsThick ? hot : hot.Lerp(ThinGreen, 0.5f);
         }
 
         // Its lamps stand over each stretch of its surface open to the air, a lamp's reach past what the display shows.
@@ -397,7 +397,7 @@ public partial class BoilingLiquid : Node2D, IPlaced, Engine.Looks.IOnlyLook, En
             float own = x / LampsApart;
             float flicker = 1 + 0.08f * MathF.Sin(time * 3.1f + own * 1.7f) + 0.05f * MathF.Sin(time * 7.3f + own * 0.9f);
             // At the share every light is given (#4673).
-            lamp.Energy = (_isLava ? LavaLamp : AcidLamp) * flicker * room.Light.Given;
+            lamp.Energy = (_boilsThick ? ThickLamp : ThinLamp) * flicker * room.Light.Given;
         }
 
         for (int unused = used; unused < _lamps.Count; unused++)

@@ -26,9 +26,6 @@ namespace Engine.World;
 /// </remarks>
 public sealed class Camera
 {
-    /// <summary>The width and height of one screen of a room where a game says nothing of it, in pixels.</summary>
-    public const int PlainScreen = 256;
-
     private readonly int? _lowerRest;
 
     /// <summary>What <see cref="Cells"/> gives; null until the camera has been given a room's.</summary>
@@ -79,7 +76,14 @@ public sealed class Camera
     }
 
     /// <summary>The width and height of one screen of a room, in pixels.</summary>
-    public int Screen { get; init; } = PlainScreen;
+    public int Screen
+    {
+        get => _screen ?? Width;
+        init => _screen = value;
+    }
+
+    /// <summary>What <see cref="Screen"/> was given; null for the view's width.</summary>
+    private readonly int? _screen;
 
     /// <summary>
     /// How far in from the view's left edge the screen that decides its way down is taken. The middle of the view, plainly.
@@ -114,7 +118,7 @@ public sealed class Camera
     }
 
     /// <summary>How many pixels more than its speed the view drifts each update out of, or back from, a closed screen.</summary>
-    public int ClosedScreenDrift { get; init; } = 2;
+    public int ClosedScreenDrift { get; init; }
 
     /// <summary>Where the view's top-left corner stands in the room, to a fraction of a pixel.</summary>
     public PixelPosition Position { get; private set; }

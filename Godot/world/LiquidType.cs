@@ -9,7 +9,7 @@ namespace Engine.World;
 /// </summary>
 /// <remarks>
 /// <code>
-/// { "name": "lava", "speed_times": 1, "speed_over": 2, "slowing_cancelled_by": ["diving suit"],
+/// { "name": "molten", "speed_times": 1, "speed_over": 2, "slowing_cancelled_by": ["diving suit"],
 ///   "damage_hundredths": 50, "damage_cancelled_by": ["diving suit"],
 ///   "surface": { "steps": [ { "picture": "liquids/{graphics}/lava_surface_0.png", "updates": 13 } ], "loops_to": 0 },
 ///   "body": { "steps": [ { "picture": "liquids/{graphics}/lava_body_0.png", "updates": 13 } ], "loops_to": 0 },

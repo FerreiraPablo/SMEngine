@@ -128,6 +128,27 @@ public class ButtonMapping
     }
 
     /// <summary>
+    /// The one of <paramref name="buttons"/> a message names, as <see cref="NameOf(Options, GameText, IReadOnlyList{string}, bool)"/>
+    /// does for a page of buttons, by the controllers an update's input told of (<see cref="DevicesUsed"/>) and with no device asked:
+    /// a controller's where one is played on, as what is printed on the one held says.
+    /// </summary>
+    /// <param name="options">The player's options, which say what is printed on the controller held.</param>
+    /// <param name="text">The game's text, in the player's language.</param>
+    /// <param name="buttons">The buttons bound to one input, as bindings write them.</param>
+    /// <param name="devices">The controllers the player has, as the update's input told.</param>
+    public static string NameOf(Options options, GameText text, IReadOnlyList<string> buttons, DevicesUsed devices)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(buttons);
+        if (buttons.Count == 0)
+            return text.Get(NoneWords);
+        FaceLabels labels = devices.Held is { } held ? ControllerInput.LabelsOf(options, held) : FaceLabels.Xbox;
+        bool onController = devices.Played is not null;
+        return Named(text, buttons.FirstOrDefault(button => button.StartsWith("key:", StringComparison.Ordinal) != onController) ?? buttons[0], labels);
+    }
+
+    /// <summary>
     /// Makes <paramref name="pressed"/> the button of the input <paramref name="input"/>'s row, and says whether the row took
     /// it: a button of Start it does not, nor one of the menus' directions where they keep theirs. An input on a stick takes the
     /// whole of the one pushed, whatever its ways are on, and nothing else.

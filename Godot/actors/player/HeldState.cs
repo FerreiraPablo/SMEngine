@@ -60,7 +60,7 @@ public partial class HeldState : PlayerState
     public override void Enter(Player owner)
     {
         if (!_keepsSpeed)
-            owner.Velocity = PixelVelocity.Zero;
+            owner.BeGivenSpeed(PixelVelocity.Zero);
     }
 
     /// <inheritdoc/>

@@ -79,6 +79,52 @@ public partial class Effect : Node2D, IRoomEntity, IHoldsPlace, Ui.IRecoloured, 
     }
 
     /// <summary>
+    /// A piece that flies as <see cref="Thrown"/>'s does, but only when whoever left it says (<see cref="Fly"/>): for one whose
+    /// mover takes its turn at another point of the update than the effects do. On its own turn it plays its timeline and
+    /// nothing else. It may hold one of the room's places.
+    /// </summary>
+    /// <param name="timeline">What it shows.</param>
+    /// <param name="at">Where it starts.</param>
+    /// <param name="velocity">Its speed as it is left.</param>
+    /// <param name="flight">How it flies.</param>
+    /// <param name="holdsPlace">Whether it holds one of the room's places for what enemies launch.</param>
+    /// <param name="standing">Where it stands against the player; null for where what is launched and left lies.</param>
+    /// <param name="staysWithin">How far past the view it may lie before it is removed; null for wherever it is.</param>
+    public static Effect Carried(FrameTimeline timeline, PixelPosition at, PixelVelocity velocity, Flight flight,
+        bool holdsPlace = false, Standing? standing = null, int? staysWithin = null)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(flight.LastsUpdates);
+        ArgumentNullException.ThrowIfNull(timeline);
+        if (staysWithin is <= 0)
+            throw new ArgumentOutOfRangeException(nameof(staysWithin), staysWithin, "The square an effect must lie in has no side.");
+        return new Effect
+        {
+            _timeline = timeline, Position = at, Name = "Effect", HoldsPlace = holdsPlace, Standing = standing, StaysWithin = staysWithin,
+            Velocity = velocity, Flight = flight, _carried = true,
+        };
+    }
+
+    /// <summary>Whether it flies only when whoever left it says (<see cref="Carried"/>).</summary>
+    private bool _carried;
+
+    /// <summary>
+    /// Moves a carried piece one update: by its velocity, which its flight then changes, its picture turned by the flight's spin.
+    /// </summary>
+    /// <returns>True on the move that is its flight's last, where the flight lasts a set number of updates.</returns>
+    /// <exception cref="InvalidOperationException">It was not made by <see cref="Carried"/>.</exception>
+    public bool Fly()
+    {
+        if (!_carried || Flight is not { } flight)
+            throw new InvalidOperationException("Only a piece made to be carried is flown by whoever left it.");
+        Position += Velocity.OverOneUpdate;
+        Velocity = flight.After(Velocity);
+        _flown++;
+        if (_visual is not null)
+            _visual.RotationDegrees += flight.SpinDegrees;
+        return flight.LastsUpdates > 0 && _flown > flight.LastsUpdates;
+    }
+
+    /// <summary>
     /// Throws a set of pieces off <paramref name="at"/> into <paramref name="room"/>, one for each of
     /// <paramref name="velocities"/> in the order given, each as <see cref="Thrown"/> makes one. Returns the pieces.
     /// </summary>
@@ -256,9 +302,10 @@ public partial class Effect : Node2D, IRoomEntity, IHoldsPlace, Ui.IRecoloured, 
                 return;
         }
 
-        Position += Velocity.OverOneUpdate;
+        if (!_carried)
+            Position += Velocity.OverOneUpdate;
         bool flightOver = false;
-        if (Flight is { } flight)
+        if (!_carried && Flight is { } flight)
         {
             // A thrown piece's speed changes once it has moved, and is felt from the next update.
             Velocity = flight.After(Velocity);

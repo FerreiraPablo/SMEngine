@@ -116,6 +116,25 @@ public sealed partial class HudStage : Node2D
         return null;
     }
 
+    /// <summary>
+    /// Whether the look whose data file is at <paramref name="file"/> draws the pages of words the game shows in the style of the
+    /// HUD, which <see cref="ForPage"/> then gives a stage for: a pen of its reads the picture the words are laid in, and its
+    /// code gives <c>draw_page</c>. Answered from its data and its file of code, with no stage or look made.
+    /// </summary>
+    /// <param name="content">The library, with the mods laid over it.</param>
+    /// <param name="file">The look's data file, by its path within the assets tree.</param>
+    /// <exception cref="ContentException">Its data or its code cannot be read.</exception>
+    /// <exception cref="Engine.Scripting.ModCodeException">Its code cannot be run.</exception>
+    public static bool DrawsPages(ContentLibrary content, string file)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        LookData data = content.Data<LookData>(file);
+
+        // The code is run whether or not a pen reads the picture, as making the look ran it.
+        bool gives = LiveLook.CodeGives(content, file, data, "draw_page");
+        return gives && data.Pens.Values.Any(pen => pen.ReadsHud == true);
+    }
+
     /// <summary>The page is as <paramref name="page"/> says now, for the look to draw from the next frame.</summary>
     /// <param name="page">The page; until one is given, the look draws none.</param>
     public void Show(HudPage page) => _page = page;

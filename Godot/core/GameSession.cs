@@ -13,7 +13,7 @@ namespace Engine.Core;
 /// One running game: the things that last for as long as it is played, built from the <see cref="GameDefinition"/> and
 /// handed to whatever needs them. It holds no rules of play and names nothing of a particular game.
 /// </summary>
-public sealed class GameSession
+public sealed partial class GameSession
 {
     /// <summary>The picture the mode in control is shown in.</summary>
     private readonly GamePicture _host;
@@ -60,7 +60,7 @@ public sealed class GameSession
         foreach (ISessionService service in Services.All)
             Hand(service);
         ScrollCells = definition.CreateScrollCells(this);
-        Clock = new GameClock(definition.ClockPeriod, definition.ShortClockPeriod);
+        Clock = new GameClock(definition.PlayRules.ClockPeriod, definition.PlayRules.ShortClockPeriod);
         Sounds = new SoundRequests(definition.CreateSoundFlow(content));
         Vector2I standard = StandardScreen;
         int screen = definition.ScreenSize;
@@ -69,8 +69,8 @@ public sealed class GameSession
         Camera = new Camera(standard.X, standard.Y)
         {
             Screen = screen,
-            LowerRest = screen - standard.Y - definition.ViewRestsShortBy,
-            ClosedScreenDrift = definition.ClosedScreenDrift,
+            LowerRest = screen - standard.Y - definition.PlayRules.ViewRestsShortBy,
+            ClosedScreenDrift = definition.PlayRules.ClosedScreenDrift,
             CheckedAcrossIn = rules.ViewChecksScreensHalfAScreenIn ? screen / 2 : standard.X / 2,
             CheckedDownIn = rules.ViewChecksScreensHalfAScreenIn ? screen / 2 : standard.Y / 2,
             BelowNothingIsPastEveryBoundary = rules.ViewBelowNothingIsPastEveryBoundary,
@@ -115,118 +115,6 @@ public sealed class GameSession
 
     /// <summary>What the mods were last laid for: their changes till then, and whether play was held. Null before they were.</summary>
     private (int Changes, bool Held)? _laidFor;
-
-    /// <summary>Whether the session has been made, so that mods laid now are laid in place of others.</summary>
-    private bool _begun;
-
-    /// <summary>What went wrong in a mod as the mods were laid and the player has not been told of; null while nothing has.</summary>
-    private ModFailure? _untold;
-
-    /// <summary>
-    /// What the player has been told of in the mods as they were laid: a mod set aside for it is set aside again, with no
-    /// telling, as the mods are laid again for a switch of another. Forgotten as their files are read again, as what is
-    /// wrong then is wrong in the files as they are now.
-    /// </summary>
-    private readonly HashSet<ModFailure> _told = [];
-
-    /// <summary>
-    /// Lays the mods switched on over the assets, whatever game is played, but for the parts that change play while play is
-    /// held to the game's own (<see cref="GameDefinition.HoldsPlayToItsOwn"/>). It does so as the session begins, and again
-    /// whenever the mods or the hold may have changed. Where that changes what is laid, the words and their font are read
-    /// again as next asked. Returns whether it changed what is laid.
-    /// </summary>
-    /// <remarks>
-    /// One that cannot be laid, or lacks what it needs, is left out, and the player told of it as the update ends, unless
-    /// told of it already since the mods' files were last read.
-    /// </remarks>
-    public bool LayMods() => LayMods(filesChanged: false);
-
-    /// <summary>
-    /// Lays the mods as <see cref="LayMods()"/> does, their files read again though the folders are those laid already: for
-    /// who has just installed or updated a mod, which keeps its folder.
-    /// </summary>
-    public void LayModsAgain() => LayMods(filesChanged: true);
-
-    /// <summary>
-    /// Lays the mods switched on, setting aside each that cannot be laid and laying again without it, until what is left
-    /// lies over the assets.
-    /// </summary>
-    /// <param name="filesChanged">Whether their files are read again though nothing of the mods has changed.</param>
-    /// <returns>Whether what is laid changed, or a mod was set aside.</returns>
-    private bool LayMods(bool filesChanged)
-    {
-        bool changed = false, held = Definition.HoldsPlayToItsOwn(this);
-        if (filesChanged)
-            _told.Clear();
-        while (true)
-        {
-            // Asked on every update of play: nothing is worked out where nothing has changed since.
-            if (!filesChanged && _laidFor == (Mods.Changes, held))
-                return changed;
-            try
-            {
-                if (Mods.Unfit(Engine.Mods.ModThings.Api) is { } unfit)
-                    throw new ModException(unfit);
-                changed |= Lay(Mods.Layers(held), filesChanged);
-                _laidFor = (Mods.Changes, held);
-                return changed;
-            }
-            catch (Exception exception) when (ModFailure.Of(exception, Mods, Content) is { } failure)
-            {
-                GD.PrintErr($"The mod \"{failure.Mod}\" is not laid: {exception}");
-                Mods.SetAside(failure);
-                changed = true;
-                if (!_told.Contains(failure))
-                    _untold = failure;
-            }
-        }
-    }
-
-    /// <summary>
-    /// Reads the mods' files again as they are in their folders now and lays them, their code begun afresh (#4979): for who
-    /// makes a mod, to see a change of it with no restart.
-    /// </summary>
-    public void ReadModsAgain()
-    {
-        Mods.ReadAgain();
-        LayModsAgain();
-    }
-
-    /// <summary>Lays the folders <paramref name="layers"/> over the assets, their files read again though they are laid already where <paramref name="filesChanged"/>.</summary>
-    /// <param name="layers">The folders of the mods and their options, the first over the rest.</param>
-    /// <param name="filesChanged">Whether their files are read again though the folders are those laid already.</param>
-    /// <returns>Whether anything was laid; what the session had read of the assets is then let go of.</returns>
-    private bool Lay(IReadOnlyList<string> layers, bool filesChanged)
-    {
-        if (filesChanged)
-            Content.LayOverChanged(layers);
-        else if (!Content.LayOver(layers))
-            return false;
-        _text = null;
-        _font = null;
-        _worldIndex = null;
-        lock (_areas)
-            _areas.Clear();
-        if (layers.Count > 0 && Text.Has("mod_hung"))
-            Engine.Mods.HungScript.Words = Text.Get("mod_hung");
-        foreach (string layer in layers)
-            Engine.Mods.HungScript.Names[layer] = Mods.HolderOf(layer)?.Mod.Manifest.Name ?? layer;
-        _player?.Inventory.GoBy(Definition.ReadAbilities(Content));
-        (_decisions, _rules) = (null, null);
-
-        // A look's shader that does not compile is its mod's failure as it is laid, not as a room shows it (#5311).
-        Engine.Looks.LookShaders.Check(Content, Definition.AllLookPieces);
-
-        // And so is music's, written as notes that cannot be played; what can is played into its frames now, not as it is first heard.
-        Content.PlayAllNotes(Definition.MusicFolder);
-        if (_layout is { IsAuthored: true })
-            _layout = null;
-
-        // As the session begins there is nothing yet that was made from what was laid before.
-        if (_begun)
-            Definition.TakeUpMods(this);
-        return true;
-    }
 
     /// <summary>The save slots.</summary>
     public SaveFile Saves { get; }
@@ -540,115 +428,11 @@ public sealed class GameSession
     /// <summary>The messages asked for and not yet shown, by name, in the order they were asked for.</summary>
     private readonly Queue<(string Message, string Fanfare, int HoldUpdates)> _messages = new();
 
-    /// <summary>Asks for a message to be shown. The mode in control shows it.</summary>
-    /// <param name="message">The message, by name.</param>
-    /// <param name="fanfare">Music played while it shows, by name, after which the music there was comes back; empty for none.</param>
-    /// <param name="holdUpdates">How many updates it stays up before it can be dismissed.</param>
-    public void RequestMessage(string message, string fanfare = "", int holdUpdates = 0)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(message);
-        ArgumentNullException.ThrowIfNull(fanfare);
-        ArgumentOutOfRangeException.ThrowIfNegative(holdUpdates);
-        _messages.Enqueue((message, fanfare, holdUpdates));
-    }
-
-    /// <summary>
-    /// Asks for <paramref name="message"/> to be shown as a notice: play goes on under it, and it goes on its own after
-    /// a while, as its room is left, or as it is put away (<see cref="DismissNotice"/>). A notice still up gives way to
-    /// it.
-    /// </summary>
-    /// <param name="message">The message, by name.</param>
-    public void RequestNotice(string message)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(message);
-        NoticeAsked = new NoticeRequest(message, Shows: true);
-    }
-
-    /// <summary>Asks for the notice of <paramref name="message"/> to be put away, if it is the one up.</summary>
-    /// <param name="message">The message, by the name it was asked for by.</param>
-    public void DismissNotice(string message)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(message);
-        NoticeAsked = new NoticeRequest(message, Shows: false);
-    }
-
-    /// <summary>What has been asked of the notice and not yet taken, or null when nothing has.</summary>
-    public NoticeRequest? NoticeAsked { get; private set; }
-
-    /// <summary>Takes what has been asked of the notice (<see cref="NoticeAsked"/>).</summary>
-    public NoticeRequest? TakeNotice()
-    {
-        NoticeRequest? asked = NoticeAsked;
-        NoticeAsked = null;
-        return asked;
-    }
-
-    /// <summary>Whether a message or a question has been asked for and not yet shown.</summary>
-    public bool HasMessageWaiting => _messages.Count > 0 || _question is not null;
-
     /// <summary>Takes the next message waiting to be shown, with its fanfare and how long it is held, or null when none is.</summary>
     public (string Message, string Fanfare, int HoldUpdates)? TakeMessage() => _messages.Count > 0 ? _messages.Dequeue() : null;
 
-    /// <summary>Who asked for the pause that waits to be taken; null when none was asked for.</summary>
-    private PauseAsker? _pauseAskedBy;
-
-    /// <summary>What whoever asked for the pause left to be done as it ends; null for nothing.</summary>
-    private Action? _whenPauseOver;
-
-    /// <summary>
-    /// Asks for the game to be paused, on its pause screen, as soon as no message is waiting to be shown, and says
-    /// who asks (<paramref name="by"/>), which the game's pause is told. <paramref name="whenOver"/> is done as that
-    /// pause ends, before play shows again: a station that holds the player through the pause it asks for lets them
-    /// go so.
-    /// </summary>
-    /// <param name="by">Who asks; a later asking takes an earlier one's place.</param>
-    /// <param name="whenOver">What is done as the pause ends; null for nothing.</param>
-    public void RequestPause(PauseAsker by, Action? whenOver = null)
-    {
-        _pauseAskedBy = by;
-        _whenPauseOver = whenOver;
-    }
-
-    /// <summary>
-    /// Says a pause has ended, before play shows again: what whoever asked for it left to be done then is done. The
-    /// mode that was the pause says so, whoever asked for it.
-    /// </summary>
-    public void EndPause()
-    {
-        Action? whenOver = _whenPauseOver;
-        _whenPauseOver = null;
-        whenOver?.Invoke();
-    }
-
-    /// <summary>Whether a pause has been asked for and waits to be taken: it opens before play goes on.</summary>
-    public bool PauseIsAsked => _pauseAskedBy is not null;
-
-    /// <summary>Who asked for a pause, or null when none was asked for; asking takes the request.</summary>
-    public PauseAsker? TakePauseRequest()
-    {
-        PauseAsker? by = _pauseAskedBy;
-        _pauseAskedBy = null;
-        return by;
-    }
-
     /// <summary>The question asked and not yet shown, with who is to be given its answer.</summary>
     private (string Message, Action<bool> Answered, MessageAfterYes? AfterYes)? _question;
-
-    /// <summary>
-    /// Asks for a message that is answered yes or no to be shown. The mode in control shows it and gives the answer to
-    /// <paramref name="answered"/>, after what <paramref name="afterYes"/> says follows a yes, if anything does.
-    /// </summary>
-    /// <param name="message">The message, by name; one asked while another still waits is an error.</param>
-    /// <param name="answered">Given true for yes and false for no.</param>
-    /// <param name="afterYes">The message that follows a yes, and its sound; null for none.</param>
-    public void RequestQuestion(string message, Action<bool> answered, MessageAfterYes? afterYes = null)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(message);
-        ArgumentNullException.ThrowIfNull(answered);
-        if (_question is not null)
-            throw new InvalidOperationException($"The question \"{message}\" was asked while \"{_question.Value.Message}\" was still waiting to be shown.");
-        _question = (message, answered, afterYes);
-    }
 
     /// <summary>Takes the question waiting to be shown, with what follows a yes to it, or null when none is.</summary>
     public (string Message, Action<bool> Answered, MessageAfterYes? AfterYes)? TakeQuestion()
@@ -658,37 +442,8 @@ public sealed class GameSession
         return question;
     }
 
-    /// <summary>The conversation asked for and not yet begun, by its data file; null for none.</summary>
-    private string? _conversation;
-
-    /// <summary>
-    /// Asks for a conversation to be had (<see cref="ConversationMode"/>). Play gives it control once the update that
-    /// asked has been played and no message is waiting.
-    /// </summary>
-    /// <param name="file">The conversation's data file, by its path in the assets tree; one asked while another still waits is an error.</param>
-    public void RequestConversation(string file)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(file);
-        if (_conversation is not null)
-            throw new InvalidOperationException($"The conversation \"{file}\" was asked for while \"{_conversation}\" was still waiting to begin.");
-        _conversation = file;
-    }
-
-    /// <summary>Takes the conversation waiting to begin, or null when none is.</summary>
-    public string? TakeConversation()
-    {
-        string? file = _conversation;
-        _conversation = null;
-        return file;
-    }
-
     /// <summary>Where the game was last asked to be saved: the room's scene and the entry point in it. Null until it is asked.</summary>
     public (string Room, string EntryPoint)? SaveRequested { get; private set; }
-
-    /// <summary>Asks for the game to be saved, to resume in <paramref name="room"/> at <paramref name="entryPoint"/>.</summary>
-    /// <param name="room">The room's file, by its path in the assets tree; empty for the room being played.</param>
-    /// <param name="entryPoint">The name of the entry point there.</param>
-    public void RequestSave(string room, string entryPoint) => SaveRequested = (room, entryPoint);
 
     /// <summary>Takes the request to save, if there is one.</summary>
     public (string Room, string EntryPoint)? TakeSaveRequest()
@@ -737,7 +492,6 @@ public sealed class GameSession
     /// </summary>
     public long EnemyPasses { get; internal set; }
 
-
     /// <summary>Counts an enemies' pass that has just ended. The room does this.</summary>
     internal void CountEnemyPass() => EnemyPasses++;
 
@@ -776,36 +530,12 @@ public sealed class GameSession
     /// </summary>
     public float PlaySeconds => PlayedUpdates % LookClockRound / 60f;
 
-    /// <summary>How long one update of the look clock lasts, in its seconds: how far a look that moves by it moves at each step.</summary>
-    public const float LookClockStep = 1f / 60;
-
-    /// <summary>The updates after which <see cref="PlaySeconds"/> comes round to nought: four hours.</summary>
-    private const long LookClockRound = 60L * 60 * 60 * 4;
-
-    /// <summary>The global uniform every shader is given <see cref="PlaySeconds"/> as, which each project's settings declare.</summary>
-    public static readonly StringName LookClockUniform = "game_time";
-
-    /// <summary>The seconds every shader was last given by the session; none before it first gave them.</summary>
-    private float? _lookClockGiven;
-
     /// <summary>
-    /// Gives every shader the look clock as it is now, where the session last gave it another: asked each update by whatever
-    /// shows something drawn by it, a room in play and the title's haze, and by nothing else, so that no other screen does this work.
+    /// The controllers the player has, as the input of the update last played told of them (<see cref="GameInput.Devices"/>): what
+    /// a menu or a message marks its buttons by, so that nothing past the device source asks which controllers there are. None
+    /// before the first update.
     /// </summary>
-    public void GiveLookClock()
-    {
-        float now = PlaySeconds;
-        if (_lookClockGiven == now)
-            return;
-        _lookClockGiven = now;
-        RenderingServer.GlobalShaderParameterSet(LookClockUniform, now);
-    }
-
-    /// <summary>
-    /// Whether the update now ending was one of play for the look clock: the room in play was played to its end, its
-    /// surroundings moving, or no room is in play.
-    /// </summary>
-    private bool PlaysLooks() => RoomInPlay is not { } room || (room.WasPlayedOn(UpdateNumber) && !room.HoldsStill(Stopped.Surroundings));
+    public DevicesUsed Devices { get; private set; }
 
     /// <summary>
     /// Plays one update by what the player did in it, which the control schemes turn into what they want. One whose code
@@ -823,21 +553,10 @@ public sealed class GameSession
         catch (Exception exception) when (ModFailure.Of(exception, Mods, Content) is { } failure)
         {
             SetSchemeAside(failure, exception);
-            input = GameInput.None;
+            input = GameInput.None.With(sample.Devices);
         }
 
         Step(input);
-    }
-
-    /// <summary>Sets aside the mod whose control scheme failed as <paramref name="failure"/> says, which <paramref name="exception"/> is, to tell of it.</summary>
-    /// <param name="failure">What is wrong, and with which mod.</param>
-    /// <param name="exception">What was thrown, which is logged whole.</param>
-    private void SetSchemeAside(ModFailure failure, Exception exception)
-    {
-        GD.PrintErr($"[update {UpdateNumber}] the control scheme of the mod \"{failure.Mod}\" failed: {exception}");
-        Mods.SetAside(failure);
-        _untold = failure;
-        LayMods();
     }
 
     /// <summary>
@@ -848,6 +567,7 @@ public sealed class GameSession
     public void Step(GameInput input)
     {
         ArgumentNullException.ThrowIfNull(input);
+        Devices = input.Devices;
 
         // The scheme play is in this update, which settles its commands: one read with the update's input, or else read
         // now. A mod's scheme that fails as it is read is set aside, and the scheme play is in then read again.
@@ -912,54 +632,6 @@ public sealed class GameSession
         UpdateNumber++;
     }
 
-    /// <summary>
-    /// Draws the looks of the room in play, and the pages looks draw, for a frame about to be shown, once its updates have been played (#5311): the
-    /// loop asks it once a frame, and never where nothing is drawn. A look whose code fails stops play to tell of it, as a
-    /// mod's failure in play does. The games shown within its picture draw theirs with it (<see cref="Within"/>).
-    /// </summary>
-    public void DrawLooks()
-    {
-        InLooks(static looks => looks.DrawFrame());
-        if (PagesShown.Count > 0)
-            Guarded(PagesShown, static pages => pages.ForEach(static page => page.DrawPage()));
-        foreach (GameSession shown in Within)
-            shown.DrawLooks();
-    }
-
-    /// <summary>
-    /// The games now shown within this one's picture, as a menu shows one: whoever plays one steps it in its own update, puts it
-    /// here while it is seen and takes it away after, so that its looks are drawn as this game's are and what goes wrong in them
-    /// goes the same way.
-    /// </summary>
-    public List<GameSession> Within { get; } = [];
-
-    /// <summary>The pages of words on show that the look of a mod's style of the HUD draws (<see cref="Engine.Looks.HudStage.ForPage"/>), each while it is in the tree; none with the game's own styles.</summary>
-    internal List<Engine.Looks.HudStage> PagesShown { get; } = [];
-
-    /// <summary>Has the looks of the room in play, where there are any, do <paramref name="act"/>; a failure of a look's mod stops play at the screen that tells of it.</summary>
-    /// <param name="act">What is done with the room's looks; it is not done where there is no room, or it has none.</param>
-    private void InLooks(Action<Engine.Looks.LookHost> act)
-    {
-        if (RoomInPlay?.Looks is { } looks)
-            Guarded(looks, act);
-    }
-
-    /// <summary>Does <paramref name="act"/> with <paramref name="looks"/>, which calls them; a failure of a look's mod stops play at the screen that tells of it.</summary>
-    /// <typeparam name="T">What holds the looks.</typeparam>
-    /// <param name="looks">What <paramref name="act"/> is given, so that it need hold nothing itself.</param>
-    /// <param name="act">What calls the looks.</param>
-    private void Guarded<T>(T looks, Action<T> act)
-    {
-        try
-        {
-            act(looks);
-        }
-        catch (Exception exception) when (ModFailure.Of(exception, Mods, Content) is { } failure)
-        {
-            GiveControl(Stop(failure, exception));
-        }
-    }
-
     /// <summary>The mode that tells the player of <paramref name="failure"/>, which <paramref name="exception"/> is: play stops at it (#4974).</summary>
     /// <param name="failure">What is wrong, and with which mod.</param>
     /// <param name="exception">What was thrown, which is logged whole.</param>
@@ -967,19 +639,6 @@ public sealed class GameSession
     {
         GD.PrintErr($"[update {UpdateNumber}] play stops at a failure of the mod \"{failure.Mod}\": {exception}");
         return Definition.CreateModFailureMode(this, failure);
-    }
-
-    /// <summary>The mode that tells the player of what went wrong in a mod as the mods were laid; null where nothing did, or it was told.</summary>
-    private GameMode? TellOfMod()
-    {
-        ModFailure? untold = _untold;
-        _untold = null;
-        if (untold is null)
-            return null;
-        // The others set aside with it are shown on their rows under MODS, and are not told of one by one.
-        _told.UnionWith(Mods.AllSetAside);
-        _told.Add(untold);
-        return Definition.CreateModFailureMode(this, untold);
     }
 
     /// <summary>Puts <paramref name="next"/> in control, with what it is laid over, and lets go of what it is not.</summary>

@@ -6,7 +6,7 @@
 #   its own code, and any shared code of its own.
 # Nothing is built when nothing it is built from has changed since the last build began, built the same way: the project
 # file, every C# source and project file of the engine (Godot/, Tests/Engine, Shared/) and of the folders given, and the
-# project's own folder. A check or a movie run on unchanged
+# project's own folder, and every file the project embeds or hands its generators. A check or a movie run on unchanged
 # code starts at once.
 # -Optimized builds the same assembly with its code optimised, as an exported build's is: for timing what the game costs a
 # player's machine (#4439). The next build without it builds it again as usual.
@@ -34,7 +34,13 @@ try {
     $builtFrom = Join-Path $folder '.godot\build.sources'
     # The code every project builds from: the engine's, and what the project names beside it.
     $codeFolders = @(@('Godot', 'Tests\Engine', 'Shared') | ForEach-Object { Join-Path $repository $_ }) + $given
-    $builtOf = @($projectFile) +
+    # What the project builds in that is no code: the files it embeds, and the ones it hands its generators. The project
+    # itself says which they are, wherever they lie (#5871).
+    $asked = & dotnet msbuild $projectFile.FullName -nologo -getItem:EmbeddedResource -getItem:AdditionalFiles
+    if ($LASTEXITCODE -ne 0) { throw "MSBuild could not say what $($projectFile.Name) builds in:`n$($asked -join "`n")" }
+    $items = ($asked -join "`n" | ConvertFrom-Json).Items
+    $builtIn = @(@($items.EmbeddedResource) + @($items.AdditionalFiles) | Where-Object { $_ } | ForEach-Object { Get-Item -LiteralPath $_.FullPath })
+    $builtOf = @($projectFile) + $builtIn +
         @(Get-ChildItem -File -Filter '*.cs' -Path $folder) +
         @(Get-ChildItem -Recurse -File -Include '*.cs', '*.csproj', '*.props', '*.targets' -Path $codeFolders | Where-Object { $_.FullName -notmatch '[\\/](\.godot|bin|obj)[\\/]' })
     $sourceList = ($builtOf | ForEach-Object { $_.FullName } | Sort-Object -Unique) -join "`n"
@@ -45,7 +51,7 @@ try {
         $builtAt = (Get-Item $builtFrom).LastWriteTimeUtc
         $changed = @($builtOf | Where-Object { $_.LastWriteTimeUtc -gt $builtAt })
         if ($changed.Count -eq 0) {
-            Write-Output "Build up to date: no C# source has changed since $($builtAt.ToLocalTime())."
+            Write-Output "Build up to date: nothing it is built from has changed since $($builtAt.ToLocalTime())."
             exit 0
         }
     }

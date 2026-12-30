@@ -39,8 +39,8 @@ public static class Pickups
         if (drop is null)
         {
             // A drop that comes to nothing still holds the place found for it, for the pause of a spent drop.
-            if (room.Definition.SpentDropUpdates > 0)
-                room.Spawn(Effect.HoldingPlace(at, room.Definition.SpentDropUpdates));
+            if (room.Definition.PlayRules.SpentDropUpdates > 0)
+                room.Spawn(Effect.HoldingPlace(at, room.Definition.PlayRules.SpentDropUpdates));
             return null;
         }
 

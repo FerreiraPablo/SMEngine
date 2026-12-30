@@ -18,6 +18,9 @@ public sealed record InputSample(
     /// <summary>Those of <see cref="Pressed"/> that were down in the update before too, let go and pressed again between the two (<see cref="IInputSource.TakeInputsPressedAgain"/>).</summary>
     public IReadOnlySet<string> PressedAgain { get; init; } = new HashSet<string>();
 
+    /// <summary>The controllers the player has (<see cref="IInputSource.TakeDevices"/>); none where the source says nothing of them.</summary>
+    public DevicesUsed Devices { get; init; } = DevicesUsed.None;
+
     /// <summary>No input pushed.</summary>
     public static IReadOnlyDictionary<string, Push> NoPushes { get; } = new Dictionary<string, Push>();
 

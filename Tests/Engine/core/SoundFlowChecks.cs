@@ -6,7 +6,7 @@ namespace Engine.Tests.Core;
 /// <summary>Checks of the plain way with sound: what is let in, what holds its channel, and what the music does.</summary>
 public sealed class SoundFlowChecks
 {
-    private static readonly ClosingSoundWork NoMusicTurn = new(MusicTurn: false, SoundTurns: 0);
+    private static readonly ClosingSoundWork NoMusicTurn = new(MusicTurn: false, SoundTurns: 1);
 
     [Check]
     public void WithNoRulesEverySoundIsLetInAtOnce()

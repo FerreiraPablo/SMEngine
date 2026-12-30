@@ -11,7 +11,7 @@ public static class HudPages
     public const string GameOver = "game_over";
 
     /// <summary>The warning as an escape begins: its heading, and then the words that are typed under it.</summary>
-    public const string EscapeWarning = "ceres_warning";
+    public const string EscapeWarning = "escape_warning";
 
     /// <summary>The map of a saved game as it is loaded: the planet, the map of the area saved in, the time played and
     /// the player's energy, and the answers.</summary>
