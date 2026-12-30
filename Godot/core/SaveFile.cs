@@ -14,6 +14,9 @@ public sealed class SaveFile
     /// <summary>The saves folder, by its full path on disk; it may not be there until something is kept.</summary>
     private readonly string _folder;
 
+    /// <summary>The saves folder path on disk.</summary>
+    public string Folder => _folder;
+
     /// <summary>Save slots kept in <paramref name="folder"/>, an absolute path, of which there are <paramref name="slots"/>.</summary>
     /// <param name="folder">The saves folder, which is made as the first thing is kept in it.</param>
     /// <param name="slots">How many slots there are, 1 or more.</param>

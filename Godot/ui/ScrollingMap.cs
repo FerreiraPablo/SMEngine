@@ -112,6 +112,21 @@ public partial class ScrollingMap : Node2D
     /// <summary>The view that draws its labels, for whoever shows the map to leave some out (<see cref="MapView.HidesLabel"/>).</summary>
     public MapView LabelView => Labels();
 
+    /// <summary>The map cell lying under <paramref name="pointer"/>, or null when outside the visible map opening.</summary>
+    /// <param name="pointer">The mouse or touch pointer.</param>
+    public Vector2I? CellAt(Pointer pointer)
+    {
+        if (_cells is null || _cell <= 0)
+            return null;
+        Control opening = MarkersOpening();
+        if (pointer.On(opening) is not { } inOpen || !new Rect2(Vector2.Zero, opening.Size).HasPoint(inOpen))
+            return null;
+        // Exact inverse of Lay() + OnScreen(): convert the clicked point in the opening back to map pixels.
+        Vector2 screenAt = inOpen + opening.Position;
+        Vector2 mapPx = (screenAt - Pivot) / Zoom + Pivot + _at;
+        return new Vector2I(Mathf.FloorToInt(mapPx.X / _cell), Mathf.FloorToInt(mapPx.Y / _cell));
+    }
+
     /// <summary>
     /// Has the map lie moved by <paramref name="at"/> and looked at from as near as <paramref name="zoom"/>, both at once and
     /// as they are given: whoever drags, pinches or glides the map says how it moves, and holds it within its ends

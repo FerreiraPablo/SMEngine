@@ -1010,12 +1010,15 @@ public partial class Terrain : Node2D, ITerrainShape, Ui.IRecoloured
     /// <param name="feet">The body that stands, in the room's pixels; the row of pixels just below it is what it stands on.</param>
     public void StandOn(PixelRect feet)
     {
+        int delayMultiplier = GetParent() is Room room ? room.Session.Definition.CrumbleDelayMultiplier(room.Session) : 1;
+        if (delayMultiplier == 0)
+            return;
         // What stands on a block meets it: one a room object holds up takes its place, and gives way only by it.
         foreach (Block block in BlocksIn(new PixelRect(feet.Left, feet.Bottom, feet.Width, 1)))
         {
             if (block.Type.HeldByRoomObject && !Places.TakeFor(block))
                 continue;
-            block.StandOn();
+            block.StandOn(delayMultiplier);
         }
     }
 

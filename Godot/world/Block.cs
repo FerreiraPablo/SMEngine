@@ -141,12 +141,14 @@ public sealed class Block : Core.ISoundSource
     }
 
     /// <summary>Tells the block something is standing on it.</summary>
-    internal void StandOn()
+    /// <param name="delayMultiplier">Accessibility delay multiplier: 0 means never fall, 1 means cartridge timing.</param>
+    internal void StandOn(int delayMultiplier = 1)
     {
-        if (Broken || !Type.BreaksWhenStoodOn || _stoodOn)
+        if (Broken || !Type.BreaksWhenStoodOn || _stoodOn || delayMultiplier == 0)
             return;
         _stoodOn = true;
-        _giveWay = Countdown.Of(Type.StoodOnUpdates);
+        int updates = delayMultiplier > 1 ? Type.StoodOnUpdates * delayMultiplier : Type.StoodOnUpdates;
+        _giveWay = Countdown.Of(updates);
     }
 
     /// <summary>Tells the block a line has latched onto it. One that lasts only so long once latched starts giving way.</summary>

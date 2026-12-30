@@ -107,11 +107,18 @@ public partial class Platform : RoomObject, ITriggerTarget
     private PixelPosition _home;
     /// <summary>The updates left of its rest at an end of its line.</summary>
     private Countdown _wait;
+    /// <summary>Accessibility delay counter while a player stands on a falling StoodOn platform.</summary>
+    private int _standDelay;
     /// <summary>Whether its rest is one it stays in, going no further.</summary>
     private bool _stays;
 
-    /// <summary>Whether the player stands on it.</summary>
-    public virtual bool IsRidden => Riders.IsRidden(Solid, Room.Player, RiderReach);
+    /// <summary>The players standing on it, in their order.</summary>
+    /// <returns>The players standing on it.</returns>
+    protected virtual List<Actors.Player> RidersOn() =>
+        [.. Room.PlayersInRoom.Where(who => !who.IsDeadWaiting && Riders.IsRidden(Solid, who, RiderReach))];
+
+    /// <summary>Whether a player stands on it.</summary>
+    public virtual bool IsRidden => RidersOn().Count > 0;
 
     /// <summary>What it is stood on by; a platform with no solid collider is an error.</summary>
     protected virtual Collider Solid => EntityNode.ColliderOf(this, ColliderRole.Solid)
@@ -180,6 +187,7 @@ public partial class Platform : RoomObject, ITriggerTarget
     {
         Does = Doing.Waiting;
         _wait = Countdown.Of(Begins == Beginning.AfterUpdates ? BeginsAt : 0);
+        _standDelay = 0;
     }
 
     /// <summary>Whether what sets it off has come.</summary>
@@ -193,9 +201,32 @@ public partial class Platform : RoomObject, ITriggerTarget
             case Beginning.AfterUpdates:
                 return Rested();
             case Beginning.PlayerNear:
-                return Math.Abs(Room.Player.Position.X.Whole - Position.X.Whole) < BeginsAt;
+                return Room.PlayersInRoom.Any(who => !who.IsDeadWaiting
+                    && Math.Abs(who.Position.X.Whole - Position.X.Whole) < BeginsAt);
             case Beginning.StoodOn:
-                return IsRidden;
+                if (!IsRidden)
+                {
+                    _standDelay = 0;
+                    return false;
+                }
+
+                if (Travels.Y > 0)
+                {
+                    int mult = Room.Session.Definition.CrumbleDelayMultiplier(Room.Session);
+                    if (mult == 0)
+                        return false;
+                    if (mult > 1)
+                    {
+                        int needed = (mult - 1) * 30;
+                        if (_standDelay < needed)
+                        {
+                            _standDelay++;
+                            return false;
+                        }
+                    }
+                }
+
+                return true;
             case Beginning.Told:
                 return false;
             default:
@@ -230,14 +261,15 @@ public partial class Platform : RoomObject, ITriggerTarget
     /// <returns>True once it has arrived.</returns>
     protected virtual bool MoveToward(PixelPosition goal, double pace)
     {
-        bool ridden = IsRidden;
+        List<Actors.Player> riders = RidersOn();
         PixelPosition before = Position;
         PixelOffset left = goal - Position;
         PixelOffset by = Heading.Of(left).Velocity(Pixels.FromNumber(pace)).OverOneUpdate;
         bool arrives = left.X.Abs() <= by.X.Abs() && left.Y.Abs() <= by.Y.Abs();
         Position = arrives ? goal : Position + by;
-        if (ridden)
-            Riders.Carry(Room.Player, PixelOffset.FromWhole(Position.X.Whole - before.X.Whole, Position.Y.Whole - before.Y.Whole));
+        PixelOffset went = PixelOffset.FromWhole(Position.X.Whole - before.X.Whole, Position.Y.Whole - before.Y.Whole);
+        foreach (Actors.Player rider in riders)
+            Riders.Carry(rider, went);
         ShowPosition();
         return arrives;
     }
