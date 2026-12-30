@@ -93,15 +93,19 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
     /// <summary>
     /// Lands the player on their feet out of <paramref name="from"/>, the state they came down in, and stands them
     /// settling for as long as a landing out of it takes (<see cref="SettlingPicturesAfter"/>). Where the
-    /// player holds still landing out of it (<see cref="PlayerDecisions.LandingHoldsStill"/>), their speed across is not brought
-    /// to rest, and they hold still while they settle.
+    /// player holds still landing out of it (<see cref="PlayerDecisions.LandingHoldsStill"/>), they hold still on the first update
+    /// they settle, their dash kept; their own speed across is brought to rest as any landing brings it, and they land aiming as
+    /// the stance they held in the air as the update began (<see cref="PlayerState.AimHeldInAir"/>), as Redux's landing poses
+    /// come of it; otherwise they land aiming as this update's input has them.
     /// </summary>
     /// <param name="from">The state the landing ends.</param>
     /// <returns>The state to go on into, which the player has yet to enter.</returns>
     public virtual StandingState Landed(PlayerState from)
     {
-        bool still = Decides(PlayerDecisions.LandingHoldsStill) && from.MayLandStill(this);
-        Land(Velocity.Y, keepsSpeedAcross: still);
+        bool holds = Decides(PlayerDecisions.LandingHoldsStill), still = holds && from.MayLandStill(this);
+        if (holds && from.AimHeldInAir is { } aim)
+            Aim = aim;
+        Land(Velocity.Y);
         return StandingState.Of(this, PictureCount.Begin(this, SettlingPicturesAfter(from)), holdsStill: still);
     }
 
@@ -1569,6 +1573,19 @@ public abstract partial class Player : Node2D, IRoomEntity, IHittable, IShotOwne
     /// <returns>The state to be in.</returns>
     /// <remarks>Plainly the state they are about to be in is the one they are in next.</remarks>
     protected virtual PlayerState Entering(PlayerState from, PlayerState to, bool unasked) => to;
+
+    /// <summary>
+    /// Called once the view has followed the player on an update of play, before the room's sequences play: what a game's
+    /// player does after the view has seen where they are, it does here. The view follows from where it saw them on its
+    /// next update, as if a move made here had been made on that one.
+    /// </summary>
+    /// <remarks>Plainly nothing.</remarks>
+    protected virtual void AfterView()
+    {
+    }
+
+    /// <summary>Has the player do what they do once the view has followed them (<see cref="AfterView"/>).</summary>
+    internal virtual void StepAfterView() => AfterView();
 
     /// <summary>Tells the game's player that they are about to be in a state, and gives the state to be in.</summary>
     /// <param name="from">The state the player moved as.</param>

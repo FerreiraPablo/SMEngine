@@ -22,6 +22,9 @@ public partial class FallingState : PlayerState
     /// <summary>The stance this update's input asks for, taken up once the fall has moved.</summary>
     private AirStance _stanceAsked;
 
+    /// <summary>The stance the player was in as the fall began, which the first stance they hold in it changes from.</summary>
+    private AirStance _stanceEntered;
+
     /// <summary>Whether this update's input is read with up and down before the way behind (<see cref="PassesOverBehind"/>).</summary>
     private bool _aimsBeforeTurning;
 
@@ -30,6 +33,9 @@ public partial class FallingState : PlayerState
 
     /// <summary>The stance the player holds in this fall; none before they have held one.</summary>
     public virtual AirStance? Stance => _stance;
+
+    /// <inheritdoc/>
+    public override Aim? AimHeldInAir => (_stance ?? _stanceEntered).Aim;
 
     /// <summary>Whether the player walked off a floor into this fall, and so begins it from rest.</summary>
     private readonly bool _offFloor;
@@ -49,9 +55,17 @@ public partial class FallingState : PlayerState
     {
         if (_offFloor)
             owner.BeginLedgeGrace();
-        if (_offFloor && !owner.IsRising && !owner.Decides(PlayerDecisions.FallKeepsSpeedOffFloor))
-            owner.FallFromRest();
+        // Off a floor they fall from rest, unless they keep their speed off a floor, when they are on the way down all the
+        // same, the size of that speed kept; one rising goes on rising.
+        if (_offFloor && !owner.IsRising)
+        {
+            if (owner.Decides(PlayerDecisions.FallKeepsSpeedOffFloor))
+                owner.HeadDown();
+            else
+                owner.FallFromRest();
+        }
         owner.SteerAfresh();
+        _stanceEntered = AirStance.Of(owner, forwardCounts: false);
     }
 
     /// <inheritdoc/>
@@ -89,14 +103,14 @@ public partial class FallingState : PlayerState
     }
 
     /// <summary>
-    /// A change of stance sets the steering afresh, and the body takes the form of the stance where it fits; where the
-    /// fitting answers with another form, as a taller one blocked above and below is answered with the crouch, the
-    /// player is put in that form's state (<see cref="Player.TakeFormOrItsAnswer"/>).
+    /// A change of stance sets the steering afresh, the first from the stance the fall began in, and the body takes the form
+    /// of the stance where it fits; where the fitting answers with another form, as a taller one blocked above and below is
+    /// answered with the crouch, the player is put in that form's state (<see cref="Player.TakeFormOrItsAnswer"/>).
     /// </summary>
     /// <param name="owner">The falling player, already moved on this update.</param>
     public override PlayerState? CarriedOn(Player owner)
     {
-        if (_stance is { } held && _stanceAsked != held)
+        if (_stanceAsked != (_stance ?? _stanceEntered))
             owner.SteerAfresh();
         _stance = _stanceAsked;
         return owner.TakeFormOrItsAnswer(AirStance.FormFor(owner, Player.Falling), aroundMiddle: true);

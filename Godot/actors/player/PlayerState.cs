@@ -71,6 +71,13 @@ public abstract partial class PlayerState : State<Player>
     {
     }
 
+    /// <summary>
+    /// The aim of the stance held in the air as this update began, which a landing out of this state takes: what the input asked
+    /// of the stance on the update the player lands is not taken, as the cartridge lands its pose from the one held. Null for a
+    /// state with no such stance.
+    /// </summary>
+    public virtual Aim? AimHeldInAir => null;
+
     /// <summary>Whether a landing out of this state is one that may hold <paramref name="owner"/> still (<see cref="PlayerDecisions.LandingHoldsStill"/>): a spin's, or one aiming level.</summary>
     /// <param name="owner">The player who has come down.</param>
     /// <returns>Whether it is so.</returns>

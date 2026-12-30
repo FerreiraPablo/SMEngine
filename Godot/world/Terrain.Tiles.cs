@@ -175,7 +175,9 @@ public partial class Terrain
     /// <summary>
     /// What a shot meets that leads with <paramref name="edge"/>: a strip one pixel thick lying across its way, tried
     /// where the shot's move ended. The shot is stopped only when every tile the strip lies in stops it, so one that
-    /// grazes open space beside a wall flies on; and its hit lands on every tile reached, whether it is stopped or not.
+    /// grazes open space beside a wall flies on, but for a square that stops a shot moving across alone
+    /// (<paramref name="stopsAlone"/>), wherever along the strip it lies; and its hit lands on every tile reached, whether it is
+    /// stopped or not.
     /// </summary>
     /// <remarks>
     /// A solid tile and an intact solid block stop it. A slope cut in steps stops it where the strip lies in its solid
@@ -193,9 +195,17 @@ public partial class Terrain
     /// Says whether a tile's square that the terrain leaves open stops a shot all the same, as a way out of the room
     /// does: open to whoever leaves by it, it is a wall to a shot.
     /// </param>
-    public ShotEdgeMeeting MeetShotEdge<TState>(PixelRect edge, bool across, int middleX, int middleY, TState state, Func<TState, PixelRect, bool> stopsToo)
+    /// <param name="stopsAlone">
+    /// Says whether a tile's square that the terrain leaves open stops a shot moving across wherever along the strip it lies, as
+    /// the cartridge's shootable blocks of a door's cap or a gate do: the shot meets them whatever the rest of the strip lies in.
+    /// Moving up or down, such a square stops it as any other does.
+    /// </param>
+    public ShotEdgeMeeting MeetShotEdge<TState>(PixelRect edge, bool across, int middleX, int middleY, TState state, Func<TState, PixelRect, bool> stopsToo,
+        Func<TState, PixelRect, bool> stopsAlone)
     {
         ArgumentNullException.ThrowIfNull(stopsToo);
+        ArgumentNullException.ThrowIfNull(stopsAlone);
+        bool aloneStops = false;
         if (edge.IsEmpty || edge.Left < 0 || edge.Top < 0 || edge.Right > WidthInPixels || edge.Bottom > HeightInPixels)
             return ShotEdgeMeeting.Nothing;
 
@@ -221,7 +231,10 @@ public partial class Terrain
                     {
                         case TileKind.Empty:
                         case TileKind.Block:
-                            stops = stopsToo(state, new PixelRect(left, top, size, size));
+                            var square = new PixelRect(left, top, size, size);
+                            bool standing = stopsAlone(state, square);
+                            aloneStops |= across && standing;
+                            stops = standing || stopsToo(state, square);
                             break;
                         case TileKind.Solid:
                             stops = true;
@@ -258,7 +271,7 @@ public partial class Terrain
             }
         }
 
-        return new ShotEdgeMeeting(everyTileStops, edge);
+        return new ShotEdgeMeeting(everyTileStops || aloneStops, edge);
     }
 
     /// <summary>Where a pixel column or row lies within its tile, counted from the tile's left or top.</summary>

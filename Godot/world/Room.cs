@@ -507,7 +507,8 @@ public partial class Room : Node2D, ITriggerTarget
     /// <summary>
     /// What a shot meets that leads with <paramref name="edge"/>, its middle at <paramref name="middleX"/>,
     /// <paramref name="middleY"/>: the terrain as a shot meets it (<see cref="Terrain.MeetShotEdge"/>), with a way out of
-    /// the room and what stands as part of the room, but <paramref name="from"/>'s own, walls to it as well.
+    /// the room a wall to it as well, and what stands as part of the room, but <paramref name="from"/>'s own, a wall that
+    /// stops a shot moving across wherever along its edge it lies, as the cartridge's shootable blocks of a door's cap or a gate do.
     /// </summary>
     /// <param name="edge">The strip the shot leads with, one pixel thick.</param>
     /// <param name="across">Whether the shot is moving across, its strip a column of pixels; otherwise down or up.</param>
@@ -516,7 +517,8 @@ public partial class Room : Node2D, ITriggerTarget
     /// <param name="from">Whatever fired the shot.</param>
     public ShotEdgeMeeting MeetShotEdge(PixelRect edge, bool across, int middleX, int middleY, ICollisionOwner? from) =>
         Terrain.MeetShotEdge(edge, across, middleX, middleY, (Room: this, From: from),
-            static (shot, square) => shot.Room.HasExitOver(square) || shot.Room.HasStandingSolidOver(square, shot.From));
+            static (shot, square) => shot.Room.HasExitOver(square),
+            static (shot, square) => shot.Room.HasStandingSolidOver(square, shot.From));
 
     /// <summary>
     /// Whether <paramref name="target"/> is a thing that stands as part of a room, as a door's cap, a gate or an

@@ -29,20 +29,31 @@ public partial class StandingState : PlayerState
     /// Whether the standing body is taken where the player is, about its middle and into whatever is there
     /// (<see cref="FormAsked.Unfitted"/>), as something of the game's that stands them outright asks.
     /// </param>
-    /// <param name="holdsStill">Whether the player holds still while they settle.</param>
+    /// <param name="holdsStill">Whether the player holds still on the first update they settle.</param>
     public StandingState(PictureCount settling = default, bool takenWhereTheyAre = false, bool holdsStill = false) =>
-        (_settling, _takenWhereTheyAre, _holdsStill) = (settling, takenWhereTheyAre, holdsStill);
+        (_settling, _takenWhereTheyAre, _holdsStill, _landedHoldingStill, MovedSettling) = (settling, takenWhereTheyAre, holdsStill, holdsStill, settling.IsRunning);
 
     /// <summary>
-    /// Whether the player holds still while they settle: they neither move nor are pressed to the ground, and keep
-    /// their speed across, their dash and their momentum (<see cref="PlayerDecisions.LandingHoldsStill"/>).
+    /// Whether the player holds still on the first update they settle: they neither move nor are pressed to the ground, and
+    /// keep their dash (<see cref="PlayerDecisions.LandingHoldsStill"/>). Spent as they do.
     /// </summary>
-    private readonly bool _holdsStill;
+    private bool _holdsStill;
 
     /// <summary>Whether the player is still settling from a landing.</summary>
     public virtual bool IsSettling => _settling.IsRunning;
 
-    /// <summary>Whether the player was still settling from a landing through this state's latest move.</summary>
+    /// <summary>Whether they landed holding still (<see cref="PlayerDecisions.LandingHoldsStill"/>), which is not spent as the first update is.</summary>
+    private readonly bool _landedHoldingStill;
+
+    /// <summary>
+    /// Whether the player stands settled from their landing for what their standing movement reaches, as a station's floor:
+    /// not settling now; where they landed holding still, not settling through this update's move either, as the cartridge's
+    /// standing movement is left out on the update after its landing pose ends too, while the pose two changes back is still
+    /// the air's ($90:FA00, $91:EBF8).
+    /// </summary>
+    public virtual bool StandsSettled => _landedHoldingStill ? !MovedSettling : !IsSettling;
+
+    /// <summary>Whether the player was still settling from a landing through this state's latest move: one who has just landed was, through the move that landed them.</summary>
     public virtual bool MovedSettling { get; private set; }
 
     /// <summary>
@@ -105,8 +116,14 @@ public partial class StandingState : PlayerState
         }
         if ((owner.Intent > 0) == (owner.Facing == Engine.Shared.Facing.Right))
             return RunningState.Of(owner);
+
+        // A turn keeps the aim the player stood with, whatever the input asked of it on this update: the cartridge picks the
+        // turn's pose by the aim of the pose it leaves ($91:F8D3).
         if (owner.Values.TurnPictures.Length > 0)
+        {
+            owner.Aim = _aimAsTheyStood;
             return TurningState.Of(owner);
+        }
 
         // A player who turns at once is already running the other way.
         owner.TurnAround();
@@ -116,10 +133,11 @@ public partial class StandingState : PlayerState
     /// <inheritdoc/>
     public override PlayerState? Move(Player owner)
     {
-        // Holding still while settling, nothing of standing's movement is made, and nothing of it ends: the landing's
-        // own count goes on.
+        // Holding still on the first update of settling, nothing of standing's movement is made, and nothing of it ends: the
+        // landing's own count goes on.
         if (_holdsStill && _settling.IsRunning && !_aimEndsSettling)
         {
+            _holdsStill = false;
             MovedSettling = true;
             _landingEnded = false;
             _settling = _settling.Stepped(owner);

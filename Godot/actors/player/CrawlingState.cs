@@ -333,10 +333,20 @@ public partial class CrawlingState : PlayerState
             // Thrown off the ground, its first move of its own is not pressed down to find the ground: the throw has
             // left it falling from rest, so it goes on as it is, which is nowhere, and is in the air from here. It was
             // thrown off the ground whatever its move on the update it was thrown on found under it: the ground's
-            // pose is kept through a knockback.
+            // pose is kept through a knockback. Where the player keeps their speed off a floor, it is on the way down at once,
+            // the size of that speed kept, and falls under gravity on this very move, as any fall does.
             RollAcross(owner);
-            owner.FallFromRest();
             (_airborne, _jumping, _bounces) = (true, false, 0);
+            if (owner.Decides(PlayerDecisions.FallKeepsSpeedOffFloor))
+            {
+                owner.HeadDown();
+                RiseOrFall(owner);
+            }
+            else
+            {
+                owner.FallFromRest();
+            }
+
             settled = true;
         }
         else if (!_airborne)
@@ -394,9 +404,12 @@ public partial class CrawlingState : PlayerState
         bool still = RollAcross(owner);
         if (!owner.PressToGround())
         {
-            // Rolled off a floor: it falls from rest, unless the player keeps their speed off a floor.
+            // Rolled off a floor: it falls from rest, unless the player keeps their speed off a floor, when it is on the way
+            // down all the same, the size of that speed kept, but where it rises.
             if (!owner.Decides(PlayerDecisions.FallKeepsSpeedOffFloor))
                 owner.FallFromRest();
+            else if (!owner.IsRising)
+                owner.HeadDown();
             (_airborne, _jumping, _bounces) = (true, false, 0);
             return true;
         }

@@ -354,6 +354,10 @@ public partial class Room
 
         Follow(frozen: stopped.HasFlag(Stopped.Surroundings));
 
+        // What the player does once the view has seen where they are, as a game may move its player after its scrolling:
+        // the view follows from where it saw them on its next update.
+        Player.StepAfterView();
+
         // Play's own part of the update that comes here: whatever lasts beyond the room plays its update.
         _play?.AfterView(this);
         foreach (RoomSequence sequence in _sequences)

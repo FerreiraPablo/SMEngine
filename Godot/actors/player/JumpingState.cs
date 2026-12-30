@@ -99,6 +99,9 @@ public partial class JumpingState : PlayerState
     /// </summary>
     public virtual AirStance StanceAsked => _stanceAsked;
 
+    /// <inheritdoc/>
+    public override Aim? AimHeldInAir => _stance?.Aim;
+
     /// <summary>How the arm is held in the stance the jump is in: at rest before it has one.</summary>
     public virtual AirArm Arm => _stance?.Arm ?? AirArm.AtRest;
 

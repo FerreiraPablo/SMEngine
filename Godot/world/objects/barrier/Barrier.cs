@@ -25,7 +25,8 @@ namespace Engine.World.Objects;
 /// that look is taken up. A step of "let_go" says where the barrier is shut ("shut"): until then it stands open
 /// as it did while held. One the player has just come in through (<see cref="ClosesBehindEntry"/>) stands open as
 /// the room is set up and plays "closing_behind", a step of which says where it is shut with no sound
-/// ("shut_unheard") and another where its closing is heard ("close_sound"). Any step of any look may ask for a sound
+/// ("shut_unheard") and another where its closing is heard ("close_sound"). Shut, one playing "closing" or "closing_behind"
+/// stops what strikes it, and opens to no hit until the look is over. Any step of any look may ask for a sound
 /// by its name ("sound:" and the name), as an enemy's may, once: the first step of a look it rests in as it is taken
 /// up. Its data may also name its "open_sound", "close_sound", "hurt_sound" and "sealed_sound", and its
 /// "refused_sound" for a hit of no kind that wears it down. One that opens when the player is
@@ -346,6 +347,11 @@ public partial class Barrier : RoomObject, IHittable, ITakesLastHit, ICover, ITr
             return HitResult.Ignored;
         if (reaction.Swallows)
             return HitResult.Dud;
+
+        // Shut and still closing, it stops what strikes it and nothing comes of it: it opens to a hit once it has closed, as the
+        // cartridge's door, closing, looks for no shot until its closing is over.
+        if (_stage?.Current is Closing or ClosingBehind)
+            return HitResult.Absorbed;
 
         // Each hit that comes to it acts on it by a room object it raises, which takes one of the room's object places
         // until their next turn: with none free the hit is lost and the barrier untouched, sealed or not, and while the

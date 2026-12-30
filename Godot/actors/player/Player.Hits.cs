@@ -55,7 +55,7 @@ public abstract partial class Player
     /// <returns>What came of it.</returns>
     public virtual HitResult TakeHit(Hit hit, Collider part)
     {
-        if (IsDying || ShrugsOff(hit))
+        if (IsDying)
             return HitResult.Ignored;
 
         // What the enemies have launched does not meet a body that is an attack at all: a hit a shot delivers
@@ -64,9 +64,11 @@ public abstract partial class Player
         if (hit.At is not null && _bodyPowers.Any(power => power.IsActive))
             return HitResult.Ignored;
 
-        // A body that is an attack strikes whatever touches it, whether or not hits land on the player just now: this
-        // is where an enemy is struck by it.
+        // A body that is an attack strikes whatever touches it, whether or not hits land on the player just now, safe from
+        // a hurt or not: this is where an enemy is struck by it.
         if (hit.Carries(HitKind.Contact) && hit.Source is IHittable toucher && BodyPowerStops(toucher))
+            return HitResult.Ignored;
+        if (ShrugsOff(hit))
             return HitResult.Ignored;
         if (!AcceptsHit(hit))
             return HitResult.Ignored;

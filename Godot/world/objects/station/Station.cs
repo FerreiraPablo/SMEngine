@@ -336,7 +336,7 @@ public partial class Station : RoomObject, IShowsWork
                 bool inside = owner.Area.Contains(player.Position.X.Whole, player.Position.Y.Whole);
                 // One who jumped out of a save is out only once they stand outside it, not while the jump carries them over it.
                 owner._toStepOut &= inside || !player.IsOnGround;
-                owner._stoodInLastUpdate = !owner._usedThisVisit && !owner._toStepOut && player.State is StandingState { IsSettling: false }
+                owner._stoodInLastUpdate = !owner._usedThisVisit && !owner._toStepOut && player.State is StandingState { StandsSettled: true }
                     && player.AimAsUpdateBegan == Aim.Forward && inside;
                 if (!(owner.TakesOnUpdateAfter ? stoodBefore : owner._stoodInLastUpdate) || owner._usedThisVisit)
                     return this;

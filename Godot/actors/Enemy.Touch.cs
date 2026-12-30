@@ -74,16 +74,19 @@ public abstract partial class Enemy
     /// Lets the enemy touch the player if a part of it overlaps the player's body. A player whose body is itself an
     /// attack is kept safe from no enemy by an earlier hurt: as an enemy takes its turn to touch, whatever safety a
     /// hurt left the player ends, whether or not the two then meet; where the game's rules say so, one that shows no
-    /// picture leaves it (<see cref="PlayRules.UnseenEnemyLeavesSafety"/>). A player still safe
-    /// from a hurt is not touched at all: the touch is not looked for, and nothing the enemy does on touching
-    /// them happens.
+    /// picture leaves it (<see cref="PlayRules.UnseenEnemyLeavesSafety"/>). Where their safety outlasts the attack
+    /// (<see cref="PlayerDecisions.SafetyOutlastsAttack"/>) it is kept, and the touch is looked for all the same, so that the
+    /// attack strikes. A player still safe from a hurt, whose body is no attack, is not touched at all: the touch is not
+    /// looked for, and nothing the enemy does on touching them happens.
     /// </summary>
     protected virtual void TouchPlayer()
     {
         bool endsSafety = _animation is { Shown.Picture.Length: > 0 } || !Room.Definition.PlayRules.UnseenEnemyLeavesSafety;
-        if (endsSafety && !Room.Player.Decides(PlayerDecisions.SafetyOutlastsAttack) && Room.Player.BodyPowers.Any(power => power.IsActive))
+        bool attacks = Room.Player.BodyPowers.Any(power => power.IsActive);
+        bool outlasts = Room.Player.Decides(PlayerDecisions.SafetyOutlastsAttack);
+        if (endsSafety && !outlasts && attacks)
             Room.Player.BeInvincibleFor(0);
-        if (Room.Player.IsInvincible)
+        if (Room.Player.IsInvincible && !(attacks && outlasts))
             return;
         if (PartTouchingPlayer() is { } part)
             Touch(part);

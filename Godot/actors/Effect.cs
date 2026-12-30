@@ -233,10 +233,13 @@ public partial class Effect : Node2D, IRoomEntity, IHoldsPlace, Ui.IRecoloured, 
         AddChild(new SurfaceEmission { Name = "Shine", GlowsByMap = true, Map = "shine", Strength = 0 });
 
         // Being left is the first update of its first picture, what comes with that picture coming now, for one that
-        // holds no place and one that goes on from what held its place. One left in a free place plays it on its first
-        // turn among the places.
+        // holds no place and one that goes on from what held its place: its next turn is on the next update, though the
+        // effects take theirs after it was left on this one. One left in a free place plays it on its first turn among the places.
         if (!HoldsPlace || room.TakesOverPlace(this))
+        {
             Play(room, _player);
+            _leftOn = room.Session.UpdateNumber;
+        }
         _visual.Show(_player.Shown);
 
         // One played from a data file is drawn by a look of that file's name where one gives it (#5311).
@@ -285,6 +288,9 @@ public partial class Effect : Node2D, IRoomEntity, IHoldsPlace, Ui.IRecoloured, 
     internal Engine.Looks.SeenPicture? ShownSeen => _visual is { } visual && _room is { } room ? Engine.Looks.SeenPicture.Of(visual, room) : null;
 
     /// <summary>Which step of its timeline it shows now, counted from nought: for a look drawn in its place.</summary>
+    /// <summary>The update it was left on and played its first update of, as it came; null for one not yet played.</summary>
+    private long? _leftOn;
+
     internal int ShownStep => (_player ?? throw new InvalidOperationException("The effect is not in a room.")).StepIndex;
 
     /// <summary>
@@ -295,6 +301,8 @@ public partial class Effect : Node2D, IRoomEntity, IHoldsPlace, Ui.IRecoloured, 
     {
         Room room = _room ?? throw new InvalidOperationException("The effect is not in a room.");
         TimelinePlayer player = _player ?? throw new InvalidOperationException("The effect is not in a room.");
+        if (_leftOn == room.Session.UpdateNumber)
+            return;
         if (_onTurn is { } onTurn)
         {
             onTurn();
